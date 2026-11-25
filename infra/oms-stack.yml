@@ -130,17 +130,17 @@ Resources:
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole
 
-  HttpApi:
+  ServicesApi:
     Type: AWS::ApiGatewayV2::Api
     Properties:
       Name: !Sub ${AWS::StackName}-api
       ProtocolType: HTTP
       Description: OMS microservices. Routes /api/{service}/* to the service's Lambda.
 
-  HttpApiStage:
+  ServicesApiStage:
     Type: AWS::ApiGatewayV2::Stage
     Properties:
-      ApiId: !Ref HttpApi
+      ApiId: !Ref ServicesApi
       StageName: $default
       AutoDeploy: true
       DefaultRouteSettings: { ThrottlingBurstLimit: 100, ThrottlingRateLimit: 50 }
@@ -175,13 +175,13 @@ Resources:
       FunctionName: !Ref AuthFunction
       Action: lambda:InvokeFunction
       Principal: apigateway.amazonaws.com
-      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ServicesApi}/*
   AuthIntegration:
     Type: AWS::ApiGatewayV2::Integration
-    Properties: { ApiId: !Ref HttpApi, IntegrationType: AWS_PROXY, IntegrationUri: !GetAtt AuthFunction.Arn, PayloadFormatVersion: '2.0' }
+    Properties: { ApiId: !Ref ServicesApi, IntegrationType: AWS_PROXY, IntegrationUri: !GetAtt AuthFunction.Arn, PayloadFormatVersion: '2.0' }
   AuthRoute:
     Type: AWS::ApiGatewayV2::Route
-    Properties: { ApiId: !Ref HttpApi, RouteKey: 'ANY /api/auth/{proxy+}', Target: !Sub 'integrations/${AuthIntegration}' }
+    Properties: { ApiId: !Ref ServicesApi, RouteKey: 'ANY /api/auth/{proxy+}', Target: !Sub 'integrations/${AuthIntegration}' }
 
   # ---------- kyc ----------
   KycLogGroup:
@@ -213,13 +213,13 @@ Resources:
       FunctionName: !Ref KycFunction
       Action: lambda:InvokeFunction
       Principal: apigateway.amazonaws.com
-      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ServicesApi}/*
   KycIntegration:
     Type: AWS::ApiGatewayV2::Integration
-    Properties: { ApiId: !Ref HttpApi, IntegrationType: AWS_PROXY, IntegrationUri: !GetAtt KycFunction.Arn, PayloadFormatVersion: '2.0' }
+    Properties: { ApiId: !Ref ServicesApi, IntegrationType: AWS_PROXY, IntegrationUri: !GetAtt KycFunction.Arn, PayloadFormatVersion: '2.0' }
   KycRoute:
     Type: AWS::ApiGatewayV2::Route
-    Properties: { ApiId: !Ref HttpApi, RouteKey: 'ANY /api/kyc/{proxy+}', Target: !Sub 'integrations/${KycIntegration}' }
+    Properties: { ApiId: !Ref ServicesApi, RouteKey: 'ANY /api/kyc/{proxy+}', Target: !Sub 'integrations/${KycIntegration}' }
 
   # ---------- cash management ----------
   CashLogGroup:
@@ -251,13 +251,13 @@ Resources:
       FunctionName: !Ref CashFunction
       Action: lambda:InvokeFunction
       Principal: apigateway.amazonaws.com
-      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ServicesApi}/*
   CashIntegration:
     Type: AWS::ApiGatewayV2::Integration
-    Properties: { ApiId: !Ref HttpApi, IntegrationType: AWS_PROXY, IntegrationUri: !GetAtt CashFunction.Arn, PayloadFormatVersion: '2.0' }
+    Properties: { ApiId: !Ref ServicesApi, IntegrationType: AWS_PROXY, IntegrationUri: !GetAtt CashFunction.Arn, PayloadFormatVersion: '2.0' }
   CashRoute:
     Type: AWS::ApiGatewayV2::Route
-    Properties: { ApiId: !Ref HttpApi, RouteKey: 'ANY /api/cash/{proxy+}', Target: !Sub 'integrations/${CashIntegration}' }
+    Properties: { ApiId: !Ref ServicesApi, RouteKey: 'ANY /api/cash/{proxy+}', Target: !Sub 'integrations/${CashIntegration}' }
 
   # ---------- fund order management ----------
   OrdersLogGroup:
@@ -289,13 +289,13 @@ Resources:
       FunctionName: !Ref OrdersFunction
       Action: lambda:InvokeFunction
       Principal: apigateway.amazonaws.com
-      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ServicesApi}/*
   OrdersIntegration:
     Type: AWS::ApiGatewayV2::Integration
-    Properties: { ApiId: !Ref HttpApi, IntegrationType: AWS_PROXY, IntegrationUri: !GetAtt OrdersFunction.Arn, PayloadFormatVersion: '2.0' }
+    Properties: { ApiId: !Ref ServicesApi, IntegrationType: AWS_PROXY, IntegrationUri: !GetAtt OrdersFunction.Arn, PayloadFormatVersion: '2.0' }
   OrdersRoute:
     Type: AWS::ApiGatewayV2::Route
-    Properties: { ApiId: !Ref HttpApi, RouteKey: 'ANY /api/orders/{proxy+}', Target: !Sub 'integrations/${OrdersIntegration}' }
+    Properties: { ApiId: !Ref ServicesApi, RouteKey: 'ANY /api/orders/{proxy+}', Target: !Sub 'integrations/${OrdersIntegration}' }
 
   # =====================================================================================
   # (3) ECS batch jobs + (4) DB deploy task
@@ -550,7 +550,7 @@ Resources:
         PriceClass: PriceClass_100
         Origins:
           - { Id: site, DomainName: !GetAtt OnboardingBucket.RegionalDomainName, OriginAccessControlId: !GetAtt SiteOriginAccessControl.Id, S3OriginConfig: { OriginAccessIdentity: '' } }
-          - { Id: api, DomainName: !Sub '${HttpApi}.execute-api.${AWS::Region}.amazonaws.com', CustomOriginConfig: { OriginProtocolPolicy: https-only, OriginSSLProtocols: [TLSv1.2] } }
+          - { Id: api, DomainName: !Sub '${ServicesApi}.execute-api.${AWS::Region}.amazonaws.com', CustomOriginConfig: { OriginProtocolPolicy: https-only, OriginSSLProtocols: [TLSv1.2] } }
         DefaultCacheBehavior:
           TargetOriginId: site
           ViewerProtocolPolicy: redirect-to-https
@@ -594,7 +594,7 @@ Resources:
         PriceClass: PriceClass_100
         Origins:
           - { Id: site, DomainName: !GetAtt CustomerBucket.RegionalDomainName, OriginAccessControlId: !GetAtt SiteOriginAccessControl.Id, S3OriginConfig: { OriginAccessIdentity: '' } }
-          - { Id: api, DomainName: !Sub '${HttpApi}.execute-api.${AWS::Region}.amazonaws.com', CustomOriginConfig: { OriginProtocolPolicy: https-only, OriginSSLProtocols: [TLSv1.2] } }
+          - { Id: api, DomainName: !Sub '${ServicesApi}.execute-api.${AWS::Region}.amazonaws.com', CustomOriginConfig: { OriginProtocolPolicy: https-only, OriginSSLProtocols: [TLSv1.2] } }
         DefaultCacheBehavior:
           TargetOriginId: site
           ViewerProtocolPolicy: redirect-to-https
@@ -639,7 +639,7 @@ Resources:
         PriceClass: PriceClass_100
         Origins:
           - { Id: site, DomainName: !GetAtt BackofficeBucket.RegionalDomainName, OriginAccessControlId: !GetAtt SiteOriginAccessControl.Id, S3OriginConfig: { OriginAccessIdentity: '' } }
-          - { Id: api, DomainName: !Sub '${HttpApi}.execute-api.${AWS::Region}.amazonaws.com', CustomOriginConfig: { OriginProtocolPolicy: https-only, OriginSSLProtocols: [TLSv1.2] } }
+          - { Id: api, DomainName: !Sub '${ServicesApi}.execute-api.${AWS::Region}.amazonaws.com', CustomOriginConfig: { OriginProtocolPolicy: https-only, OriginSSLProtocols: [TLSv1.2] } }
         DefaultCacheBehavior:
           TargetOriginId: site
           ViewerProtocolPolicy: redirect-to-https
@@ -687,7 +687,7 @@ Outputs:
   BackofficeDistributionId:
     Value: !Ref Distribution
   ApiUrl:
-    Value: !GetAtt HttpApi.ApiEndpoint
+    Value: !GetAtt ServicesApi.ApiEndpoint
   ClusterName:
     Value: !Ref Cluster
   TasksSecurityGroupId:
