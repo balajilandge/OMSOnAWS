@@ -1,0 +1,7 @@
+{
+  "profiles": {
+    "anb-cash-deposit": { "commandName": "Project", "commandLineArgs": "anb-cash-deposit", "environmentVariables": { "DOTNET_ENVIRONMENT": "Development" } },
+    "anb-withdrawals": { "commandName": "Project", "commandLineArgs": "anb-withdrawals", "environmentVariables": { "DOTNET_ENVIRONMENT": "Development" } },
+    "apx-sync": { "commandName": "Project", "commandLineArgs": "apx-sync", "environmentVariables": { "DOTNET_ENVIRONMENT": "Development" } }
+  }
+}

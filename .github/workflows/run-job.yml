@@ -1,0 +1,34 @@
+name: Run batch job
+
+# Runs one of the ECS batch jobs now (they also run on EventBridge schedules), or re-runs the DB package.
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: Job to run
+        type: choice
+        options: [anb-cash-deposit, anb-withdrawals, apx-sync, db-deploy]
+        default: apx-sync
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  STACK_NAME: omsonaws
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-session-name: gha-job-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+      - run: bash infra/scripts/release.sh env >> "$GITHUB_ENV"
+      - run: bash infra/scripts/release.sh run-task "${{ inputs.job }}"

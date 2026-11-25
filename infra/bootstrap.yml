@@ -1,8 +1,8 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
-  OMSOnAWS one-time bootstrap. Creates the deployment artifacts bucket and the role CloudFormation
-  uses to build the app stack, and grants the GitHub Actions OIDC role just enough to run deployments.
-  Create this stack once from the console (stack name: omsonaws-bootstrap).
+  OMSOnAWS one-time bootstrap. Creates the release artifacts bucket, the ECR repositories for the container
+  packages, the role CloudFormation uses to build the app stack, and grants the GitHub Actions OIDC role just
+  enough to run deployments and rollbacks. Create/update this stack from the console (stack name: omsonaws-bootstrap).
 
 Parameters:
   GitHubRoleName:
@@ -12,13 +12,14 @@ Parameters:
   AppStackName:
     Type: String
     Default: omsonaws
-    Description: Name of the application stack the workflow deploys.
+    Description: Name of the application stack the workflow deploys (also the resource name prefix).
 
 Resources:
+  # Every release is stored under releases/<release-id>/ so any recent release can be redeployed (rollback).
   ArtifactsBucket:
     Type: AWS::S3::Bucket
     Properties:
-      BucketName: !Sub omsonaws-artifacts-${AWS::AccountId}
+      BucketName: !Sub ${AppStackName}-artifacts-${AWS::AccountId}
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -26,11 +27,34 @@ Resources:
         RestrictPublicBuckets: true
       LifecycleConfiguration:
         Rules:
-          - Id: expire-old-builds
+          - Id: expire-old-releases
             Status: Enabled
-            ExpirationInDays: 14
+            Prefix: releases/
+            ExpirationInDays: 180
+          - Id: expire-legacy-builds
+            Status: Enabled
+            Prefix: api/
+            ExpirationInDays: 1
 
-  # CloudFormation assumes this role to create the app stack's resources (Lambda, RDS, CloudFront, IAM roles...).
+  JobsRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub ${AppStackName}/jobs
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy:
+        LifecyclePolicyText: '{"rules":[{"rulePriority":1,"description":"keep last 30 releases","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":30},"action":{"type":"expire"}}]}'
+
+  DbDeployRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub ${AppStackName}/db-deploy
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration: { ScanOnPush: true }
+      LifecyclePolicy:
+        LifecyclePolicyText: '{"rules":[{"rulePriority":1,"description":"keep last 30 releases","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":30},"action":{"type":"expire"}}]}'
+
+  # CloudFormation assumes this role to create the app stack's resources (Lambda, RDS, ECS, CloudFront, IAM roles...).
   # GitHub Actions can only pass it to CloudFormation; it can't use these permissions directly.
   CloudFormationExecutionRole:
     Type: AWS::IAM::Role
@@ -81,31 +105,78 @@ Resources:
             Resource: !GetAtt CloudFormationExecutionRole.Arn
             Condition:
               StringEquals: { 'iam:PassedToService': cloudformation.amazonaws.com }
-          - Sid: UploadBuilds
+          - Sid: ReleaseArtifacts
             Effect: Allow
-            Action: [s3:PutObject, s3:GetObject]
-            Resource: !Sub ${ArtifactsBucket.Arn}/*
-          - Sid: PublishWebsite
+            Action: [s3:ListBucket, s3:GetObject, s3:PutObject]
+            Resource:
+              - !GetAtt ArtifactsBucket.Arn
+              - !Sub ${ArtifactsBucket.Arn}/*
+          - Sid: PublishWebsites
             Effect: Allow
             Action: [s3:ListBucket, s3:GetObject, s3:PutObject, s3:DeleteObject]
             Resource:
-              - !Sub arn:aws:s3:::omsonaws-web-${AWS::AccountId}
-              - !Sub arn:aws:s3:::omsonaws-web-${AWS::AccountId}/*
+              - !Sub arn:aws:s3:::${AppStackName}-*-${AWS::AccountId}
+              - !Sub arn:aws:s3:::${AppStackName}-*-${AWS::AccountId}/*
           - Sid: InvalidateCdn
             Effect: Allow
             Action: [cloudfront:CreateInvalidation, cloudfront:GetInvalidation]
             Resource: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/*
-          - Sid: LookUpDefaultVpc
+          - Sid: PushImagesLogin
             Effect: Allow
-            Action: [ec2:DescribeVpcs, ec2:DescribeSubnets]
+            Action: ecr:GetAuthorizationToken
             Resource: '*'
-          - Sid: ReadApiLogs
+          - Sid: PushImages
+            Effect: Allow
+            Action:
+              - ecr:BatchCheckLayerAvailability
+              - ecr:InitiateLayerUpload
+              - ecr:UploadLayerPart
+              - ecr:CompleteLayerUpload
+              - ecr:PutImage
+              - ecr:BatchGetImage
+              - ecr:DescribeImages
+            Resource: [!GetAtt JobsRepository.Arn, !GetAtt DbDeployRepository.Arn]
+          - Sid: RunDbDeployAndJobs
+            Effect: Allow
+            Action: ecs:RunTask
+            Resource: !Sub arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/${AppStackName}-*
+          - Sid: WatchTasks
+            Effect: Allow
+            Action: [ecs:DescribeTasks, ecs:StopTask]
+            Resource: !Sub arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:task/${AppStackName}/*
+          - Sid: PassTaskRoles
+            Effect: Allow
+            Action: iam:PassRole
+            Resource: !Sub arn:aws:iam::${AWS::AccountId}:role/${AppStackName}-*
+            Condition:
+              StringEquals: { 'iam:PassedToService': ecs-tasks.amazonaws.com }
+          - Sid: PreDeploySnapshots
+            Effect: Allow
+            Action: [rds:CreateDBSnapshot, rds:AddTagsToResource]
+            Resource:
+              - !Sub arn:aws:rds:${AWS::Region}:${AWS::AccountId}:db:*
+              - !Sub arn:aws:rds:${AWS::Region}:${AWS::AccountId}:snapshot:${AppStackName}-predeploy-*
+          - Sid: PrunePreDeploySnapshots
+            Effect: Allow
+            Action: rds:DeleteDBSnapshot
+            Resource: !Sub arn:aws:rds:${AWS::Region}:${AWS::AccountId}:snapshot:${AppStackName}-predeploy-*
+          - Sid: DescribeEnvironment
+            Effect: Allow
+            Action: [ec2:DescribeVpcs, ec2:DescribeSubnets, rds:DescribeDBInstances, rds:DescribeDBSnapshots]
+            Resource: '*'
+          - Sid: ReadLogs
             Effect: Allow
             Action: [logs:FilterLogEvents, logs:DescribeLogStreams, logs:GetLogEvents]
-            Resource: !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AppStackName}-*
+            Resource:
+              - !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AppStackName}-*
+              - !Sub arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/${AppStackName}/*
 
 Outputs:
   ArtifactsBucketName:
     Value: !Ref ArtifactsBucket
+  JobsRepositoryUri:
+    Value: !GetAtt JobsRepository.RepositoryUri
+  DbDeployRepositoryUri:
+    Value: !GetAtt DbDeployRepository.RepositoryUri
   CloudFormationExecutionRoleArn:
     Value: !GetAtt CloudFormationExecutionRole.Arn

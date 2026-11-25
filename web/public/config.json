@@ -1,3 +1,8 @@
 {
-  "apiBaseUrl": "http://localhost:5076/api"
+  "apiBaseUrl": "/api",
+  "apps": {
+    "onboarding": "http://localhost:4201",
+    "customer": "http://localhost:4202",
+    "backoffice": "http://localhost:4200"
+  }
 }

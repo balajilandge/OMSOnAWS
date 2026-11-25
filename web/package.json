@@ -4,9 +4,13 @@
   "scripts": {
     "ng": "ng",
     "start": "ng serve",
-    "build": "ng build",
-    "watch": "ng build --watch --configuration development",
-    "test": "ng test"
+    "start:backoffice": "ng serve backoffice",
+    "start:onboarding": "ng serve onboarding",
+    "start:customer": "ng serve customer",
+    "build": "ng build onboarding && ng build customer && ng build backoffice",
+    "build:onboarding": "ng build onboarding",
+    "build:customer": "ng build customer",
+    "build:backoffice": "ng build backoffice"
   },
   "private": true,
   "packageManager": "npm@11.20.0",

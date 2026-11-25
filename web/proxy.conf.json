@@ -1,0 +1,6 @@
+{
+  "/api/auth": { "target": "http://localhost:5101", "secure": false },
+  "/api/kyc": { "target": "http://localhost:5102", "secure": false },
+  "/api/cash": { "target": "http://localhost:5103", "secure": false },
+  "/api/orders": { "target": "http://localhost:5104", "secure": false }
+}

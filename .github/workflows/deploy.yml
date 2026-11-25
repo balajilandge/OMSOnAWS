@@ -1,16 +1,29 @@
 name: Deploy to AWS
 
-# Builds the API and UI, then deploys infra/oms-stack.yml (CloudFront + S3, Lambda + HTTP API, RDS SQL Server Express).
-# Prerequisite: the infra/bootstrap.yml stack (omsonaws-bootstrap) exists in the account.
+# Release pipeline for the internal environment.
+#   build:  4 Lambda packages, 3 Angular builds, the DB package (image + idempotent SQL) and the jobs image,
+#           all stored immutably under the release id (commit SHA) in S3 / ECR.
+#   deploy: snapshot RDS -> run DB package -> switch Lambdas + jobs -> publish portals -> smoke test.
+#           If the smoke test fails, the previous release is redeployed automatically (the database is not rolled back).
+# Rollback by hand: Run workflow with "release" = an earlier release id (skips build and DB).
+# Prerequisite: the infra/bootstrap.yml stack (omsonaws-bootstrap).
 
 on:
   workflow_dispatch:
+    inputs:
+      release:
+        description: Redeploy an existing release id (12-char commit SHA) instead of building. Leave empty to build this commit.
+        required: false
+        default: ''
   push:
     branches: [main]
     paths:
       - api/**
+      - jobs/**
+      - db/**
       - web/**
       - infra/oms-stack.yml
+      - infra/scripts/**
       - .github/workflows/deploy.yml
 
 permissions:
@@ -26,11 +39,17 @@ env:
   STACK_NAME: omsonaws
 
 jobs:
-  deploy:
+  build:
+    if: ${{ github.event_name == 'push' || inputs.release == '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
+    outputs:
+      release: ${{ steps.id.outputs.release }}
     steps:
       - uses: actions/checkout@v5
+
+      - id: id
+        run: echo "release=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-dotnet@v5
         with:
@@ -46,101 +65,130 @@ jobs:
         uses: aws-actions/configure-aws-credentials@v5
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          role-session-name: gha-deploy-${{ github.run_id }}
+          role-session-name: gha-build-${{ github.run_id }}
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Resolve account settings
-        run: |
-          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-          VPC_ID=$(aws ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId' --output text)
-          # Lambda doesn't support every AZ (use1-az3 in us-east-1), so leave that one out.
-          SUBNET_IDS=$(aws ec2 describe-subnets \
-            --filters Name=vpc-id,Values="$VPC_ID" Name=default-for-az,Values=true \
-            --query "Subnets[?AvailabilityZoneId!='use1-az3'].SubnetId" --output text | tr '\t' ',')
-          echo "ACCOUNT_ID=$ACCOUNT_ID" >> "$GITHUB_ENV"
-          echo "VPC_ID=$VPC_ID" >> "$GITHUB_ENV"
-          echo "SUBNET_IDS=$SUBNET_IDS" >> "$GITHUB_ENV"
-          echo "ARTIFACTS_BUCKET=omsonaws-artifacts-$ACCOUNT_ID" >> "$GITHUB_ENV"
-          echo "CFN_ROLE_ARN=arn:aws:iam::$ACCOUNT_ID:role/OMSOnAWS-CloudFormationExecution" >> "$GITHUB_ENV"
-          echo "Default VPC $VPC_ID, subnets $SUBNET_IDS"
+        run: bash infra/scripts/release.sh env >> "$GITHUB_ENV"
 
-      - name: Build API (Lambda package)
+      - name: Build Lambda packages
         run: |
-          dotnet publish api/Oms.Api -c Release -r linux-x64 --self-contained false -o out/api
-          (cd out/api && zip -qr ../api.zip .)
-          KEY="api/${GITHUB_SHA}-${GITHUB_RUN_ATTEMPT}.zip"
-          aws s3 cp out/api.zip "s3://$ARTIFACTS_BUCKET/$KEY"
-          echo "API_CODE_KEY=$KEY" >> "$GITHUB_ENV"
+          mkdir -p out/lambda
+          for svc in Auth Kyc Cash Orders; do
+            name=$(echo "$svc" | tr '[:upper:]' '[:lower:]')
+            dotnet publish "api/Oms.$svc.Api" -c Release -r linux-x64 --self-contained false -o "out/build/$name"
+            (cd "out/build/$name" && zip -qr "../../lambda/$name.zip" .)
+          done
+          ls -l out/lambda
 
-      - name: Build UI
+      - name: Build Angular portals
         working-directory: web
         run: |
           npm ci
           npm run build
-          # Same origin as the API (CloudFront routes /api/* to API Gateway).
-          echo '{ "apiBaseUrl": "/api" }' > dist/web/browser/config.json
+          mkdir -p ../out/web
+          for app in onboarding customer backoffice; do (cd "dist/$app/browser" && zip -qr "../../../../out/web/$app.zip" .); done
+          ls -l ../out/web
 
-      - name: Deploy stack
+      - name: Build database package (idempotent SQL script for review)
         run: |
-          STATUS=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo NONE)
-          if [ "$STATUS" = "ROLLBACK_COMPLETE" ]; then
-            echo "Previous first create failed; deleting the empty stack before retrying."
-            aws cloudformation delete-stack --stack-name "$STACK_NAME"
-            aws cloudformation wait stack-delete-complete --stack-name "$STACK_NAME"
-          fi
-          echo "Deploying (first run creates RDS and takes ~20-30 minutes)..."
-          aws cloudformation deploy \
-            --stack-name "$STACK_NAME" \
-            --template-file infra/oms-stack.yml \
-            --role-arn "$CFN_ROLE_ARN" \
-            --capabilities CAPABILITY_IAM \
-            --no-fail-on-empty-changeset \
-            --parameter-overrides \
-              VpcId="$VPC_ID" \
-              SubnetIds="$SUBNET_IDS" \
-              ArtifactsBucket="$ARTIFACTS_BUCKET" \
-              ApiCodeKey="$API_CODE_KEY"
+          dotnet tool restore
+          mkdir -p out/db
+          dotnet ef migrations script --idempotent -p api/Oms.Core -s db/Oms.DbDeploy -o out/db/oms-db.sql
+          dotnet ef migrations list -p api/Oms.Core -s db/Oms.DbDeploy --no-connect > out/db/migrations.txt
 
-      - name: Show stack failure events
-        if: failure()
+      - name: Build and push container images (jobs, db-deploy)
         run: |
-          aws cloudformation describe-stack-events --stack-name "$STACK_NAME" \
-            --query "StackEvents[?contains(ResourceStatus,'FAILED')].[Timestamp,LogicalResourceId,ResourceStatusReason]" \
-            --output table || true
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$ECR_REGISTRY"
+          R=${{ steps.id.outputs.release }}
+          for img in jobs:jobs/Oms.Jobs/Dockerfile db-deploy:db/Oms.DbDeploy/Dockerfile; do
+            repo=${img%%:*}; file=${img#*:}
+            uri="$ECR_REGISTRY/$STACK_NAME/$repo:$R"
+            if aws ecr describe-images --repository-name "$STACK_NAME/$repo" --image-ids imageTag="$R" >/dev/null 2>&1; then
+              echo "$uri already exists (immutable tags); skipping"; continue
+            fi
+            docker build -f "$file" -t "$uri" .
+            docker push "$uri"
+          done
 
-      - name: Read stack outputs
+      - name: Upload release artifacts
         run: |
-          out() { aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
-          echo "APP_URL=$(out AppUrl)" >> "$GITHUB_ENV"
-          echo "SITE_BUCKET=$(out SiteBucketName)" >> "$GITHUB_ENV"
-          echo "DISTRIBUTION_ID=$(out DistributionId)" >> "$GITHUB_ENV"
+          R=${{ steps.id.outputs.release }}
+          cat > out/manifest.json <<EOF
+          { "release": "$R", "commit": "$GITHUB_SHA", "builtAt": "$(date -u +%FT%TZ)", "run": "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID",
+            "lambda": ["auth","kyc","cash","orders"], "web": ["onboarding","customer","backoffice"],
+            "images": ["$STACK_NAME/jobs:$R","$STACK_NAME/db-deploy:$R"] }
+          EOF
+          aws s3 cp out/lambda "s3://$ARTIFACTS_BUCKET/releases/$R/lambda/" --recursive
+          aws s3 cp out/web "s3://$ARTIFACTS_BUCKET/releases/$R/web/" --recursive
+          aws s3 cp out/db "s3://$ARTIFACTS_BUCKET/releases/$R/db/" --recursive
+          aws s3 cp out/manifest.json "s3://$ARTIFACTS_BUCKET/releases/$R/manifest.json"   # written last = release complete
 
-      - name: Publish UI
-        working-directory: web/dist/web/browser
+  deploy:
+    needs: build
+    if: ${{ always() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-session-name: gha-deploy-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Plan release
+        id: plan
         run: |
-          # Hashed bundles can be cached forever; index.html and config.json must always be revalidated.
-          aws s3 sync . "s3://$SITE_BUCKET" --delete \
-            --exclude index.html --exclude config.json \
-            --cache-control "public,max-age=31536000,immutable"
-          aws s3 cp index.html "s3://$SITE_BUCKET/index.html" --cache-control "no-cache"
-          aws s3 cp config.json "s3://$SITE_BUCKET/config.json" --cache-control "no-cache"
-          aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths "/index.html" "/config.json" > /dev/null
+          bash infra/scripts/release.sh env >> "$GITHUB_ENV"
+          source <(bash infra/scripts/release.sh env)
+          export ARTIFACTS_BUCKET
+          TARGET="${{ inputs.release || needs.build.outputs.release }}"
+          bash infra/scripts/release.sh check-release "$TARGET"
+          eval "$(bash infra/scripts/release.sh current)"
+          echo "target=$TARGET" >> "$GITHUB_OUTPUT"
+          echo "previous=$RELEASE" >> "$GITHUB_OUTPUT"
+          echo "previous_db=$DB_RELEASE" >> "$GITHUB_OUTPUT"
+          echo "mode=${{ inputs.release && 'redeploy' || 'release' }}" >> "$GITHUB_OUTPUT"
+          echo "Target $TARGET, currently deployed: app=${RELEASE:-none} db=${DB_RELEASE:-none}"
+
+      # ---- new release: database first (expand/contract migrations keep the old code working) ----
+      - name: Snapshot database
+        if: steps.plan.outputs.mode == 'release' && steps.plan.outputs.previous_db != ''
+        run: bash infra/scripts/release.sh snapshot-db "${{ steps.plan.outputs.target }}"
+
+      - name: Stage DB package (apps stay on the current release)
+        if: steps.plan.outputs.mode == 'release'
+        run: bash infra/scripts/release.sh deploy-stack "${{ steps.plan.outputs.previous || steps.plan.outputs.target }}" "${{ steps.plan.outputs.target }}"
+
+      - name: Run DB package (migrations + reference data)
+        if: steps.plan.outputs.mode == 'release'
+        run: bash infra/scripts/release.sh run-task db-deploy
+
+      # ---- switch Lambdas and batch jobs, then the portals ----
+      - name: Deploy Lambdas and batch jobs
+        run: bash infra/scripts/release.sh deploy-stack "${{ steps.plan.outputs.target }}" "${{ steps.plan.outputs.mode == 'release' && steps.plan.outputs.target || steps.plan.outputs.previous_db || steps.plan.outputs.target }}"
+
+      - name: Publish portals
+        run: bash infra/scripts/release.sh publish-web "${{ steps.plan.outputs.target }}"
 
       - name: Smoke test
+        id: smoke
+        run: bash infra/scripts/release.sh smoke "${{ steps.plan.outputs.target }}"
+
+      - name: Roll back to previous release
+        if: failure() && steps.plan.outputs.previous != '' && steps.plan.outputs.previous != steps.plan.outputs.target
         run: |
-          # The first request after a deploy cold-starts Lambda and runs EF migrations, so allow a few retries.
-          for i in $(seq 1 8); do
-            if curl -fsS "$APP_URL/api/dashboard" -o dashboard.json; then
-              echo "Dashboard: $(cat dashboard.json)"
-              curl -fsS "$APP_URL/" | grep -q '<app-root' && echo "UI OK"
-              echo "### Deployed: $APP_URL" >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            echo "Attempt $i failed; retrying in 15s..."
-            sleep 15
-          done
-          echo "Recent API errors:"
-          aws logs filter-log-events --log-group-name "/aws/lambda/$STACK_NAME-api" \
-            --start-time $(( ($(date +%s) - 900) * 1000 )) --filter-pattern '?fail ?Exception ?error' \
-            --query 'events[-40:].message' --output text || true
-          exit 1
+          P="${{ steps.plan.outputs.previous }}"
+          echo "::warning::Deployment of ${{ steps.plan.outputs.target }} failed; rolling back to $P (database stays migrated; restore the pre-deploy snapshot if needed)."
+          DB="$(bash infra/scripts/release.sh current | sed -n 's/^DB_RELEASE=//p')"
+          bash infra/scripts/release.sh deploy-stack "$P" "${DB:-$P}"
+          bash infra/scripts/release.sh publish-web "$P"
+          bash infra/scripts/release.sh smoke "$P"
+          echo "### Rolled back to \`$P\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Summary
+        if: success()
+        run: bash infra/scripts/release.sh summary "${{ steps.plan.outputs.target }}"

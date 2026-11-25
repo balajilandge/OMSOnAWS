@@ -1,58 +1,97 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
-  OMSOnAWS application: Angular UI on S3 + CloudFront, ASP.NET Core API on Lambda behind an
-  API Gateway HTTP API, SQL Server Express on RDS. CloudFront serves the UI and forwards /api/* to the
-  API, so the UI and API share one origin (no CORS). No NAT gateway: Lambda reaches RDS inside the VPC.
+  OMSOnAWS internal environment. Four package types:
+  (1) three Angular portals on S3 + CloudFront (onboarding/KYC, customer, back office);
+  (2) four .NET Lambda microservices (auth, kyc, cash, orders) behind one API Gateway HTTP API;
+  (3) ECS Fargate batch jobs on EventBridge schedules (ANB cash deposit, ANB withdrawals, APX sync);
+  (4) the SQL Server database package (EF Core migrations) run as a one-off ECS task, on RDS SQL Server Express.
+  Each portal's CloudFront distribution routes /api/* to the HTTP API, so the portals call the API same-origin.
+  No NAT gateway: Lambdas reach RDS inside the VPC; Fargate tasks get a public IP to pull images.
 
 Parameters:
   VpcId:
     Type: AWS::EC2::VPC::Id
   SubnetIds:
     Type: List<AWS::EC2::Subnet::Id>
-    Description: At least two subnets in different AZs (the default VPC's subnets are fine).
+    Description: At least two subnets in different AZs (the default VPC's public subnets are fine).
   ArtifactsBucket:
     Type: String
-  ApiCodeKey:
+  ReleaseId:
     Type: String
-    Description: S3 key of the published API zip in the artifacts bucket.
+    Description: Release (commit) whose Lambda packages and jobs image are deployed. Changing it back rolls back.
+  DbReleaseId:
+    Type: String
+    Description: Release whose database package (db-deploy image) the DB deploy task runs.
   DbInstanceClass:
     Type: String
     Default: db.t3.micro
-  SeedSampleData:
+  JobsScheduleState:
     Type: String
-    Default: 'true'
-    AllowedValues: ['true', 'false']
+    Default: ENABLED
+    AllowedValues: [ENABLED, DISABLED]
 
 Resources:
-  # ---------- Database ----------
+  # =====================================================================================
+  # Secrets (generated; never in GitHub or the template)
+  # =====================================================================================
   DbSecret:
     Type: AWS::SecretsManager::Secret
     Properties:
       Name: !Sub ${AWS::StackName}/db-master
-      Description: OMS RDS master credentials (generated; never stored in GitHub).
+      Description: OMS RDS master credentials.
       GenerateSecretString:
         SecretStringTemplate: '{"username":"omsadmin"}'
         GenerateStringKey: password
         PasswordLength: 24
         ExcludePunctuation: true
 
+  JwtSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub ${AWS::StackName}/jwt-signing-key
+      Description: HMAC key the auth service signs tokens with (all services validate with it).
+      GenerateSecretString:
+        PasswordLength: 64
+        ExcludePunctuation: true
+
+  AdminSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub ${AWS::StackName}/backoffice-admin
+      Description: First back-office login, created by the DB deploy task. Read it from the Secrets Manager console.
+      GenerateSecretString:
+        SecretStringTemplate: '{"email":"admin@oms.local"}'
+        GenerateStringKey: password
+        PasswordLength: 20
+        ExcludePunctuation: true
+
+  # =====================================================================================
+  # Network access
+  # =====================================================================================
   ApiSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: OMS API Lambda
+      GroupDescription: OMS Lambda microservices
+      VpcId: !Ref VpcId
+
+  TasksSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: OMS ECS batch jobs and DB deploy task (outbound only)
       VpcId: !Ref VpcId
 
   DbSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: OMS RDS SQL Server - only reachable from the API Lambda
+      GroupDescription: OMS RDS SQL Server - only reachable from the Lambdas and ECS tasks
       VpcId: !Ref VpcId
       SecurityGroupIngress:
-        - IpProtocol: tcp
-          FromPort: 1433
-          ToPort: 1433
-          SourceSecurityGroupId: !Ref ApiSecurityGroup
+        - { IpProtocol: tcp, FromPort: 1433, ToPort: 1433, SourceSecurityGroupId: !Ref ApiSecurityGroup, Description: Lambda microservices }
+        - { IpProtocol: tcp, FromPort: 1433, ToPort: 1433, SourceSecurityGroupId: !Ref TasksSecurityGroup, Description: ECS jobs and DB deploy }
 
+  # =====================================================================================
+  # (4) Database
+  # =====================================================================================
   DbSubnetGroup:
     Type: AWS::RDS::DBSubnetGroup
     Properties:
@@ -61,8 +100,8 @@ Resources:
 
   Database:
     Type: AWS::RDS::DBInstance
-    DeletionPolicy: Delete         # sample app: deleting the stack deletes the data
-    UpdateReplacePolicy: Delete
+    DeletionPolicy: Snapshot       # deleting the stack keeps a final snapshot
+    UpdateReplacePolicy: Snapshot
     Properties:
       Engine: sqlserver-ex
       LicenseModel: license-included
@@ -78,75 +117,400 @@ Resources:
       MasterUsername: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:username}}'
       MasterUserPassword: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
 
-  # ---------- API ----------
-  ApiRole:
+  # =====================================================================================
+  # (2) Lambda microservices behind one HTTP API
+  # =====================================================================================
+  LambdaRole:
     Type: AWS::IAM::Role
     Properties:
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
-          - Effect: Allow
-            Principal: { Service: lambda.amazonaws.com }
-            Action: sts:AssumeRole
+          - { Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: sts:AssumeRole }
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole
-
-  ApiLogGroup:
-    Type: AWS::Logs::LogGroup
-    Properties:
-      LogGroupName: !Sub /aws/lambda/${AWS::StackName}-api
-      RetentionInDays: 14
-
-  ApiFunction:
-    Type: AWS::Lambda::Function
-    DependsOn: ApiLogGroup
-    Properties:
-      FunctionName: !Sub ${AWS::StackName}-api
-      Runtime: dotnet8
-      Handler: Oms.Api
-      Architectures: [x86_64]
-      MemorySize: 1024
-      Timeout: 30
-      Role: !GetAtt ApiRole.Arn
-      Code:
-        S3Bucket: !Ref ArtifactsBucket
-        S3Key: !Ref ApiCodeKey
-      VpcConfig:
-        SecurityGroupIds: [!Ref ApiSecurityGroup]
-        SubnetIds: !Ref SubnetIds
-      Environment:
-        Variables:
-          ASPNETCORE_ENVIRONMENT: Production
-          Database__MigrateOnStartup: 'true'
-          Database__SeedSampleData: !Ref SeedSampleData
-          ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=OmsDb;User Id={{resolve:secretsmanager:${DbSecret}:SecretString:username}};Password={{resolve:secretsmanager:${DbSecret}:SecretString:password}};Encrypt=True;TrustServerCertificate=True'
 
   HttpApi:
     Type: AWS::ApiGatewayV2::Api
     Properties:
       Name: !Sub ${AWS::StackName}-api
       ProtocolType: HTTP
-      Target: !GetAtt ApiFunction.Arn   # quick create: $default route + stage, Lambda proxy (payload 2.0)
+      Description: OMS microservices. Routes /api/{service}/* to the service's Lambda.
 
-  ApiInvokePermission:
+  HttpApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings: { ThrottlingBurstLimit: 100, ThrottlingRateLimit: 50 }
+
+  # ---------- auth ----------
+  AuthLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-auth', RetentionInDays: 14 }
+  AuthFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: AuthLogGroup
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-auth
+      Description: !Sub 'OMS Auth service, release ${ReleaseId}'
+      Runtime: dotnet8
+      Handler: Oms.Auth.Api
+      MemorySize: 1024
+      Timeout: 30
+      Role: !GetAtt LambdaRole.Arn
+      Code: { S3Bucket: !Ref ArtifactsBucket, S3Key: !Sub 'releases/${ReleaseId}/lambda/auth.zip' }
+      VpcConfig: { SecurityGroupIds: [!Ref ApiSecurityGroup], SubnetIds: !Ref SubnetIds }
+      Environment:
+        Variables:
+          ASPNETCORE_ENVIRONMENT: Production
+          OMS_RELEASE: !Ref ReleaseId
+          ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
+          Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
+          Jwt__SigningKey: !Sub '{{resolve:secretsmanager:${JwtSecret}}}'
+  AuthPermission:
     Type: AWS::Lambda::Permission
     Properties:
-      FunctionName: !Ref ApiFunction
+      FunctionName: !Ref AuthFunction
       Action: lambda:InvokeFunction
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*
+  AuthIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties: { ApiId: !Ref HttpApi, IntegrationType: AWS_PROXY, IntegrationUri: !GetAtt AuthFunction.Arn, PayloadFormatVersion: '2.0' }
+  AuthRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref HttpApi, RouteKey: 'ANY /api/auth/{proxy+}', Target: !Sub 'integrations/${AuthIntegration}' }
 
-  # ---------- Web ----------
-  SiteBucket:
-    Type: AWS::S3::Bucket
+  # ---------- kyc ----------
+  KycLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-kyc', RetentionInDays: 14 }
+  KycFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: KycLogGroup
     Properties:
-      BucketName: !Sub omsonaws-web-${AWS::AccountId}
-      PublicAccessBlockConfiguration:
-        BlockPublicAcls: true
-        BlockPublicPolicy: true
-        IgnorePublicAcls: true
-        RestrictPublicBuckets: true
+      FunctionName: !Sub ${AWS::StackName}-kyc
+      Description: !Sub 'OMS KYC service, release ${ReleaseId}'
+      Runtime: dotnet8
+      Handler: Oms.Kyc.Api
+      MemorySize: 1024
+      Timeout: 30
+      Role: !GetAtt LambdaRole.Arn
+      Code: { S3Bucket: !Ref ArtifactsBucket, S3Key: !Sub 'releases/${ReleaseId}/lambda/kyc.zip' }
+      VpcConfig: { SecurityGroupIds: [!Ref ApiSecurityGroup], SubnetIds: !Ref SubnetIds }
+      Environment:
+        Variables:
+          ASPNETCORE_ENVIRONMENT: Production
+          OMS_RELEASE: !Ref ReleaseId
+          ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
+          Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
+          Jwt__SigningKey: !Sub '{{resolve:secretsmanager:${JwtSecret}}}'
+  KycPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref KycFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*
+  KycIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties: { ApiId: !Ref HttpApi, IntegrationType: AWS_PROXY, IntegrationUri: !GetAtt KycFunction.Arn, PayloadFormatVersion: '2.0' }
+  KycRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref HttpApi, RouteKey: 'ANY /api/kyc/{proxy+}', Target: !Sub 'integrations/${KycIntegration}' }
 
+  # ---------- cash management ----------
+  CashLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-cash', RetentionInDays: 14 }
+  CashFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: CashLogGroup
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-cash
+      Description: !Sub 'OMS Cash Management service, release ${ReleaseId}'
+      Runtime: dotnet8
+      Handler: Oms.Cash.Api
+      MemorySize: 1024
+      Timeout: 30
+      Role: !GetAtt LambdaRole.Arn
+      Code: { S3Bucket: !Ref ArtifactsBucket, S3Key: !Sub 'releases/${ReleaseId}/lambda/cash.zip' }
+      VpcConfig: { SecurityGroupIds: [!Ref ApiSecurityGroup], SubnetIds: !Ref SubnetIds }
+      Environment:
+        Variables:
+          ASPNETCORE_ENVIRONMENT: Production
+          OMS_RELEASE: !Ref ReleaseId
+          ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
+          Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
+          Jwt__SigningKey: !Sub '{{resolve:secretsmanager:${JwtSecret}}}'
+  CashPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref CashFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*
+  CashIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties: { ApiId: !Ref HttpApi, IntegrationType: AWS_PROXY, IntegrationUri: !GetAtt CashFunction.Arn, PayloadFormatVersion: '2.0' }
+  CashRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref HttpApi, RouteKey: 'ANY /api/cash/{proxy+}', Target: !Sub 'integrations/${CashIntegration}' }
+
+  # ---------- fund order management ----------
+  OrdersLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-orders', RetentionInDays: 14 }
+  OrdersFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: OrdersLogGroup
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-orders
+      Description: !Sub 'OMS Fund Order Management service, release ${ReleaseId}'
+      Runtime: dotnet8
+      Handler: Oms.Orders.Api
+      MemorySize: 1024
+      Timeout: 30
+      Role: !GetAtt LambdaRole.Arn
+      Code: { S3Bucket: !Ref ArtifactsBucket, S3Key: !Sub 'releases/${ReleaseId}/lambda/orders.zip' }
+      VpcConfig: { SecurityGroupIds: [!Ref ApiSecurityGroup], SubnetIds: !Ref SubnetIds }
+      Environment:
+        Variables:
+          ASPNETCORE_ENVIRONMENT: Production
+          OMS_RELEASE: !Ref ReleaseId
+          ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
+          Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
+          Jwt__SigningKey: !Sub '{{resolve:secretsmanager:${JwtSecret}}}'
+  OrdersPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref OrdersFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*
+  OrdersIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties: { ApiId: !Ref HttpApi, IntegrationType: AWS_PROXY, IntegrationUri: !GetAtt OrdersFunction.Arn, PayloadFormatVersion: '2.0' }
+  OrdersRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref HttpApi, RouteKey: 'ANY /api/orders/{proxy+}', Target: !Sub 'integrations/${OrdersIntegration}' }
+
+  # =====================================================================================
+  # (3) ECS batch jobs + (4) DB deploy task
+  # =====================================================================================
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Ref AWS::StackName
+
+  TasksLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: !Sub '/${AWS::StackName}/ecs', RetentionInDays: 14 }
+
+  TaskExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - { Effect: Allow, Principal: { Service: ecs-tasks.amazonaws.com }, Action: sts:AssumeRole }
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: read-task-secrets
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: [!Ref DbSecret, !Ref AdminSecret]
+
+  AnbCashDepositTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub ${AWS::StackName}-anb-cash-deposit
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: '256'
+      Memory: '512'
+      RuntimePlatform: { OperatingSystemFamily: LINUX, CpuArchitecture: X86_64 }
+      ExecutionRoleArn: !GetAtt TaskExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: job
+          Image: !Sub '${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/${AWS::StackName}/jobs:${ReleaseId}'
+          Command: [anb-cash-deposit]
+          Essential: true
+          Environment:
+            - { Name: DOTNET_ENVIRONMENT, Value: Production }
+            - { Name: OMS_RELEASE, Value: !Ref ReleaseId }
+            - { Name: ConnectionStrings__OmsDb, Value: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True' }
+          Secrets:
+            - { Name: Database__Password, ValueFrom: !Sub '${DbSecret}:password::' }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options: { awslogs-group: !Ref TasksLogGroup, awslogs-region: !Ref AWS::Region, awslogs-stream-prefix: anb-cash-deposit }
+
+  AnbWithdrawalsTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub ${AWS::StackName}-anb-withdrawals
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: '256'
+      Memory: '512'
+      RuntimePlatform: { OperatingSystemFamily: LINUX, CpuArchitecture: X86_64 }
+      ExecutionRoleArn: !GetAtt TaskExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: job
+          Image: !Sub '${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/${AWS::StackName}/jobs:${ReleaseId}'
+          Command: [anb-withdrawals]
+          Essential: true
+          Environment:
+            - { Name: DOTNET_ENVIRONMENT, Value: Production }
+            - { Name: OMS_RELEASE, Value: !Ref ReleaseId }
+            - { Name: ConnectionStrings__OmsDb, Value: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True' }
+          Secrets:
+            - { Name: Database__Password, ValueFrom: !Sub '${DbSecret}:password::' }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options: { awslogs-group: !Ref TasksLogGroup, awslogs-region: !Ref AWS::Region, awslogs-stream-prefix: anb-withdrawals }
+
+  ApxSyncTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub ${AWS::StackName}-apx-sync
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: '256'
+      Memory: '512'
+      RuntimePlatform: { OperatingSystemFamily: LINUX, CpuArchitecture: X86_64 }
+      ExecutionRoleArn: !GetAtt TaskExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: job
+          Image: !Sub '${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/${AWS::StackName}/jobs:${ReleaseId}'
+          Command: [apx-sync]
+          Essential: true
+          Environment:
+            - { Name: DOTNET_ENVIRONMENT, Value: Production }
+            - { Name: OMS_RELEASE, Value: !Ref ReleaseId }
+            - { Name: ConnectionStrings__OmsDb, Value: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True' }
+          Secrets:
+            - { Name: Database__Password, ValueFrom: !Sub '${DbSecret}:password::' }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options: { awslogs-group: !Ref TasksLogGroup, awslogs-region: !Ref AWS::Region, awslogs-stream-prefix: apx-sync }
+
+  DbDeployTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub ${AWS::StackName}-db-deploy
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: '256'
+      Memory: '512'
+      RuntimePlatform: { OperatingSystemFamily: LINUX, CpuArchitecture: X86_64 }
+      ExecutionRoleArn: !GetAtt TaskExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: db-deploy
+          Image: !Sub '${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/${AWS::StackName}/db-deploy:${DbReleaseId}'
+          Essential: true
+          Environment:
+            - { Name: DOTNET_ENVIRONMENT, Value: Production }
+            - { Name: OMS_RELEASE, Value: !Ref DbReleaseId }
+            # EF Core creates the AlphaOms database on first run (the master user can create databases)
+            - { Name: ConnectionStrings__OmsDb, Value: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True' }
+          Secrets:
+            - { Name: Database__Password, ValueFrom: !Sub '${DbSecret}:password::' }
+            - { Name: Seed__AdminEmail, ValueFrom: !Sub '${AdminSecret}:email::' }
+            - { Name: Seed__AdminPassword, ValueFrom: !Sub '${AdminSecret}:password::' }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options: { awslogs-group: !Ref TasksLogGroup, awslogs-region: !Ref AWS::Region, awslogs-stream-prefix: db-deploy }
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: scheduler.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition: { StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId } }
+      Policies:
+        - PolicyName: run-batch-jobs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ecs:RunTask
+                Resource:
+                  - !Sub arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/${AWS::StackName}-anb-cash-deposit:*
+                  - !Sub arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/${AWS::StackName}-anb-withdrawals:*
+                  - !Sub arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/${AWS::StackName}-apx-sync:*
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt TaskExecutionRole.Arn
+
+  AnbCashDepositSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub ${AWS::StackName}-anb-cash-deposit
+      Description: ANB cash deposit job every 30 minutes
+      ScheduleExpression: rate(30 minutes)
+      State: !Ref JobsScheduleState
+      FlexibleTimeWindow: { Mode: 'OFF' }
+      Target:
+        Arn: !GetAtt Cluster.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        RetryPolicy: { MaximumRetryAttempts: 1 }
+        EcsParameters:
+          TaskDefinitionArn: !Ref AnbCashDepositTask
+          LaunchType: FARGATE
+          NetworkConfiguration:
+            AwsvpcConfiguration: { Subnets: !Ref SubnetIds, SecurityGroups: [!Ref TasksSecurityGroup], AssignPublicIp: ENABLED }
+
+  AnbWithdrawalsSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub ${AWS::StackName}-anb-withdrawals
+      Description: ANB withdrawals job every 30 minutes
+      ScheduleExpression: rate(30 minutes)
+      State: !Ref JobsScheduleState
+      FlexibleTimeWindow: { Mode: 'OFF' }
+      Target:
+        Arn: !GetAtt Cluster.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        RetryPolicy: { MaximumRetryAttempts: 1 }
+        EcsParameters:
+          TaskDefinitionArn: !Ref AnbWithdrawalsTask
+          LaunchType: FARGATE
+          NetworkConfiguration:
+            AwsvpcConfiguration: { Subnets: !Ref SubnetIds, SecurityGroups: [!Ref TasksSecurityGroup], AssignPublicIp: ENABLED }
+
+  ApxSyncSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub ${AWS::StackName}-apx-sync
+      Description: APX sync (NAVs + order execution) every hour
+      ScheduleExpression: rate(1 hour)
+      State: !Ref JobsScheduleState
+      FlexibleTimeWindow: { Mode: 'OFF' }
+      Target:
+        Arn: !GetAtt Cluster.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        RetryPolicy: { MaximumRetryAttempts: 1 }
+        EcsParameters:
+          TaskDefinitionArn: !Ref ApxSyncTask
+          LaunchType: FARGATE
+          NetworkConfiguration:
+            AwsvpcConfiguration: { Subnets: !Ref SubnetIds, SecurityGroups: [!Ref TasksSecurityGroup], AssignPublicIp: ENABLED }
+
+  # =====================================================================================
+  # (1) Angular portals: one private S3 bucket + CloudFront distribution each
+  # =====================================================================================
   SiteOriginAccessControl:
     Type: AWS::CloudFront::OriginAccessControl
     Properties:
@@ -156,15 +520,13 @@ Resources:
         SigningBehavior: always
         SigningProtocol: sigv4
 
-  # Angular routes (/orders/5 ...) have no file extension: serve index.html for them.
+  # Angular routes (/orders, /kyc ...) have no file extension: serve index.html for them.
   SpaRewriteFunction:
     Type: AWS::CloudFront::Function
     Properties:
       Name: !Sub ${AWS::StackName}-spa-rewrite
       AutoPublish: true
-      FunctionConfig:
-        Comment: Serve index.html for client-side routes
-        Runtime: cloudfront-js-2.0
+      FunctionConfig: { Comment: Serve index.html for client-side routes, Runtime: cloudfront-js-2.0 }
       FunctionCode: |
         function handler(event) {
           var request = event.request;
@@ -172,33 +534,29 @@ Resources:
           return request;
         }
 
-  Distribution:
+  OnboardingBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ${AWS::StackName}-onboarding-${AWS::AccountId}
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+  OnboardingDistribution:
     Type: AWS::CloudFront::Distribution
     Properties:
       DistributionConfig:
         Enabled: true
-        Comment: OMSOnAWS
+        Comment: OMS onboarding (KYC) portal
         DefaultRootObject: index.html
         HttpVersion: http2and3
         PriceClass: PriceClass_100
         Origins:
-          - Id: site
-            DomainName: !GetAtt SiteBucket.RegionalDomainName
-            OriginAccessControlId: !GetAtt SiteOriginAccessControl.Id
-            S3OriginConfig: { OriginAccessIdentity: '' }
-          - Id: api
-            DomainName: !Sub ${HttpApi}.execute-api.${AWS::Region}.amazonaws.com
-            CustomOriginConfig:
-              OriginProtocolPolicy: https-only
-              OriginSSLProtocols: [TLSv1.2]
+          - { Id: site, DomainName: !GetAtt OnboardingBucket.RegionalDomainName, OriginAccessControlId: !GetAtt SiteOriginAccessControl.Id, S3OriginConfig: { OriginAccessIdentity: '' } }
+          - { Id: api, DomainName: !Sub '${HttpApi}.execute-api.${AWS::Region}.amazonaws.com', CustomOriginConfig: { OriginProtocolPolicy: https-only, OriginSSLProtocols: [TLSv1.2] } }
         DefaultCacheBehavior:
           TargetOriginId: site
           ViewerProtocolPolicy: redirect-to-https
           Compress: true
           CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6   # Managed-CachingOptimized
-          FunctionAssociations:
-            - EventType: viewer-request
-              FunctionARN: !GetAtt SpaRewriteFunction.FunctionMetadata.FunctionARN
+          FunctionAssociations: [{ EventType: viewer-request, FunctionARN: !GetAtt SpaRewriteFunction.FunctionMetadata.FunctionARN }]
         CacheBehaviors:
           - PathPattern: /api/*
             TargetOriginId: api
@@ -207,30 +565,134 @@ Resources:
             CachedMethods: [GET, HEAD]
             CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad          # Managed-CachingDisabled
             OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader
-
-  SiteBucketPolicy:
+  OnboardingBucketPolicy:
     Type: AWS::S3::BucketPolicy
     Properties:
-      Bucket: !Ref SiteBucket
+      Bucket: !Ref OnboardingBucket
       PolicyDocument:
         Version: '2012-10-17'
         Statement:
           - Effect: Allow
             Principal: { Service: cloudfront.amazonaws.com }
             Action: s3:GetObject
-            Resource: !Sub ${SiteBucket.Arn}/*
-            Condition:
-              StringEquals:
-                'AWS:SourceArn': !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}
+            Resource: !Sub ${OnboardingBucket.Arn}/*
+            Condition: { StringEquals: { 'AWS:SourceArn': !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${OnboardingDistribution}' } }
+
+  CustomerBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ${AWS::StackName}-customer-${AWS::AccountId}
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+  CustomerDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: OMS customer portal
+        DefaultRootObject: index.html
+        HttpVersion: http2and3
+        PriceClass: PriceClass_100
+        Origins:
+          - { Id: site, DomainName: !GetAtt CustomerBucket.RegionalDomainName, OriginAccessControlId: !GetAtt SiteOriginAccessControl.Id, S3OriginConfig: { OriginAccessIdentity: '' } }
+          - { Id: api, DomainName: !Sub '${HttpApi}.execute-api.${AWS::Region}.amazonaws.com', CustomOriginConfig: { OriginProtocolPolicy: https-only, OriginSSLProtocols: [TLSv1.2] } }
+        DefaultCacheBehavior:
+          TargetOriginId: site
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          FunctionAssociations: [{ EventType: viewer-request, FunctionARN: !GetAtt SpaRewriteFunction.FunctionMetadata.FunctionARN }]
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+            CachedMethods: [GET, HEAD]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+  CustomerBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref CustomerBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub ${CustomerBucket.Arn}/*
+            Condition: { StringEquals: { 'AWS:SourceArn': !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${CustomerDistribution}' } }
+
+  BackofficeBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ${AWS::StackName}-backoffice-${AWS::AccountId}
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+  # Logical ID kept from the first single-portal version so its CloudFront domain is reused.
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: OMS back office
+        DefaultRootObject: index.html
+        HttpVersion: http2and3
+        PriceClass: PriceClass_100
+        Origins:
+          - { Id: site, DomainName: !GetAtt BackofficeBucket.RegionalDomainName, OriginAccessControlId: !GetAtt SiteOriginAccessControl.Id, S3OriginConfig: { OriginAccessIdentity: '' } }
+          - { Id: api, DomainName: !Sub '${HttpApi}.execute-api.${AWS::Region}.amazonaws.com', CustomOriginConfig: { OriginProtocolPolicy: https-only, OriginSSLProtocols: [TLSv1.2] } }
+        DefaultCacheBehavior:
+          TargetOriginId: site
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          FunctionAssociations: [{ EventType: viewer-request, FunctionARN: !GetAtt SpaRewriteFunction.FunctionMetadata.FunctionARN }]
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+            CachedMethods: [GET, HEAD]
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
+  BackofficeBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref BackofficeBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub ${BackofficeBucket.Arn}/*
+            Condition: { StringEquals: { 'AWS:SourceArn': !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}' } }
 
 Outputs:
-  AppUrl:
+  OnboardingUrl:
+    Value: !Sub https://${OnboardingDistribution.DomainName}
+  CustomerUrl:
+    Value: !Sub https://${CustomerDistribution.DomainName}
+  BackofficeUrl:
     Value: !Sub https://${Distribution.DomainName}
+  OnboardingBucket:
+    Value: !Ref OnboardingBucket
+  CustomerBucket:
+    Value: !Ref CustomerBucket
+  BackofficeBucket:
+    Value: !Ref BackofficeBucket
+  OnboardingDistributionId:
+    Value: !Ref OnboardingDistribution
+  CustomerDistributionId:
+    Value: !Ref CustomerDistribution
+  BackofficeDistributionId:
+    Value: !Ref Distribution
   ApiUrl:
     Value: !GetAtt HttpApi.ApiEndpoint
-  SiteBucketName:
-    Value: !Ref SiteBucket
-  DistributionId:
-    Value: !Ref Distribution
-  DbEndpoint:
-    Value: !GetAtt Database.Endpoint.Address
+  ClusterName:
+    Value: !Ref Cluster
+  TasksSecurityGroupId:
+    Value: !Ref TasksSecurityGroup
+  DbInstanceId:
+    Value: !Ref Database
+  AdminSecretName:
+    Value: !Sub ${AWS::StackName}/backoffice-admin

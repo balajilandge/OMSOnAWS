@@ -2,16 +2,88 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "oms-api",
+      "name": "oms-auth",
       "runtimeExecutable": "C:\\Program Files\\dotnet\\dotnet.exe",
-      "runtimeArgs": ["run", "--project", "api/Oms.Api", "--launch-profile", "http"],
-      "port": 5076
+      "runtimeArgs": [
+        "run",
+        "--project",
+        "api\\Oms.Auth.Api",
+        "--launch-profile",
+        "http"
+      ],
+      "port": 5101
     },
     {
-      "name": "oms-web",
+      "name": "oms-kyc",
+      "runtimeExecutable": "C:\\Program Files\\dotnet\\dotnet.exe",
+      "runtimeArgs": [
+        "run",
+        "--project",
+        "api\\Oms.Kyc.Api",
+        "--launch-profile",
+        "http"
+      ],
+      "port": 5102
+    },
+    {
+      "name": "oms-cash",
+      "runtimeExecutable": "C:\\Program Files\\dotnet\\dotnet.exe",
+      "runtimeArgs": [
+        "run",
+        "--project",
+        "api\\Oms.Cash.Api",
+        "--launch-profile",
+        "http"
+      ],
+      "port": 5103
+    },
+    {
+      "name": "oms-orders",
+      "runtimeExecutable": "C:\\Program Files\\dotnet\\dotnet.exe",
+      "runtimeArgs": [
+        "run",
+        "--project",
+        "api\\Oms.Orders.Api",
+        "--launch-profile",
+        "http"
+      ],
+      "port": 5104
+    },
+    {
+      "name": "oms-backoffice",
       "runtimeExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
-      "runtimeArgs": ["--prefix", "web", "start"],
+      "runtimeArgs": [
+        "--prefix",
+        "web",
+        "start",
+        "--",
+        "backoffice"
+      ],
       "port": 4200
+    },
+    {
+      "name": "oms-onboarding",
+      "runtimeExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+      "runtimeArgs": [
+        "--prefix",
+        "web",
+        "start",
+        "--",
+        "onboarding"
+      ],
+      "port": 4201
+    },
+    {
+      "name": "oms-customer",
+      "runtimeExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
+      "runtimeArgs": [
+        "--prefix",
+        "web",
+        "start",
+        "--",
+        "customer"
+      ],
+      "port": 4202
     }
   ]
 }
