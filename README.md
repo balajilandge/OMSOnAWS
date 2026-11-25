@@ -76,6 +76,33 @@ dotnet ef database update -p api/Oms.Api
 dotnet ef migrations script --idempotent -p api/Oms.Api -o deploy/oms-db.sql
 ```
 
+## GitHub Actions → AWS (OIDC)
+
+GitHub Actions authenticates to AWS with OIDC, so no AWS access keys are stored in GitHub.
+
+| Piece | Value |
+|---|---|
+| IAM identity provider | `token.actions.githubusercontent.com` (audience `sts.amazonaws.com`) |
+| IAM role | `arn:aws:iam::796494496353:role/GitHubActions-OMSOnAWS` |
+| Trust condition (`sub`) | `repo:balajilandge@25320657/OMSOnAWS@1469657320:ref:refs/heads/main`, so only the `main` branch of this repo can assume it |
+| GitHub repo variable | `AWS_ROLE_ARN` = the role ARN above |
+| Role permissions | none yet; add deploy permissions when the AWS resources exist |
+
+GitHub's OIDC `sub` claim uses the immutable owner and repo IDs (`owner@id/repo@id`). If you add triggers such as pull requests or environments, add their matching `sub` values to the role's trust policy. The [AWS OIDC check](.github/workflows/aws-oidc-check.yml) workflow prints the claims it sends.
+
+Use it in a workflow:
+
+```yaml
+permissions:
+  id-token: write
+  contents: read
+steps:
+  - uses: aws-actions/configure-aws-credentials@v5
+    with:
+      role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+      aws-region: us-east-1
+```
+
 ## AWS deployment path (planned)
 
 - **API** → Lambda (.NET 8 managed runtime), handler `Oms.Api` (executable assembly), behind API Gateway **HTTP API**. `AddAWSLambdaHosting(LambdaEventSource.HttpApi)` is already wired up, so no code changes are needed. Run inside a VPC with access to RDS.

@@ -23,7 +23,7 @@ jobs:
     steps:
       # Prints the non-secret claims AWS matches against the role's trust policy (never the token itself).
       - name: Show OIDC token claims
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const token = await core.getIDToken('sts.amazonaws.com');
@@ -33,7 +33,7 @@ jobs:
             core.info(`iss: ${claims.iss}`);
 
       - name: Configure AWS credentials (OIDC)
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v5
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           role-session-name: gha-${{ github.run_id }}
