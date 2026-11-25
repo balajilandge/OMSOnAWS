@@ -1,0 +1,146 @@
+name: Deploy to AWS
+
+# Builds the API and UI, then deploys infra/oms-stack.yml (CloudFront + S3, Lambda + HTTP API, RDS SQL Server Express).
+# Prerequisite: the infra/bootstrap.yml stack (omsonaws-bootstrap) exists in the account.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - api/**
+      - web/**
+      - infra/oms-stack.yml
+      - .github/workflows/deploy.yml
+
+permissions:
+  id-token: write   # OIDC token for AWS
+  contents: read
+
+concurrency:
+  group: deploy-aws
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  STACK_NAME: omsonaws
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-session-name: gha-deploy-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Resolve account settings
+        run: |
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          VPC_ID=$(aws ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId' --output text)
+          # Lambda doesn't support every AZ (use1-az3 in us-east-1), so leave that one out.
+          SUBNET_IDS=$(aws ec2 describe-subnets \
+            --filters Name=vpc-id,Values="$VPC_ID" Name=default-for-az,Values=true \
+            --query "Subnets[?AvailabilityZoneId!='use1-az3'].SubnetId" --output text | tr '\t' ',')
+          echo "ACCOUNT_ID=$ACCOUNT_ID" >> "$GITHUB_ENV"
+          echo "VPC_ID=$VPC_ID" >> "$GITHUB_ENV"
+          echo "SUBNET_IDS=$SUBNET_IDS" >> "$GITHUB_ENV"
+          echo "ARTIFACTS_BUCKET=omsonaws-artifacts-$ACCOUNT_ID" >> "$GITHUB_ENV"
+          echo "CFN_ROLE_ARN=arn:aws:iam::$ACCOUNT_ID:role/OMSOnAWS-CloudFormationExecution" >> "$GITHUB_ENV"
+          echo "Default VPC $VPC_ID, subnets $SUBNET_IDS"
+
+      - name: Build API (Lambda package)
+        run: |
+          dotnet publish api/Oms.Api -c Release -r linux-x64 --self-contained false -o out/api
+          (cd out/api && zip -qr ../api.zip .)
+          KEY="api/${GITHUB_SHA}-${GITHUB_RUN_ATTEMPT}.zip"
+          aws s3 cp out/api.zip "s3://$ARTIFACTS_BUCKET/$KEY"
+          echo "API_CODE_KEY=$KEY" >> "$GITHUB_ENV"
+
+      - name: Build UI
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+          # Same origin as the API (CloudFront routes /api/* to API Gateway).
+          echo '{ "apiBaseUrl": "/api" }' > dist/web/browser/config.json
+
+      - name: Deploy stack
+        run: |
+          STATUS=$(aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo NONE)
+          if [ "$STATUS" = "ROLLBACK_COMPLETE" ]; then
+            echo "Previous first create failed; deleting the empty stack before retrying."
+            aws cloudformation delete-stack --stack-name "$STACK_NAME"
+            aws cloudformation wait stack-delete-complete --stack-name "$STACK_NAME"
+          fi
+          echo "Deploying (first run creates RDS and takes ~20-30 minutes)..."
+          aws cloudformation deploy \
+            --stack-name "$STACK_NAME" \
+            --template-file infra/oms-stack.yml \
+            --role-arn "$CFN_ROLE_ARN" \
+            --capabilities CAPABILITY_IAM \
+            --no-fail-on-empty-changeset \
+            --parameter-overrides \
+              VpcId="$VPC_ID" \
+              SubnetIds="$SUBNET_IDS" \
+              ArtifactsBucket="$ARTIFACTS_BUCKET" \
+              ApiCodeKey="$API_CODE_KEY"
+
+      - name: Show stack failure events
+        if: failure()
+        run: |
+          aws cloudformation describe-stack-events --stack-name "$STACK_NAME" \
+            --query "StackEvents[?contains(ResourceStatus,'FAILED')].[Timestamp,LogicalResourceId,ResourceStatusReason]" \
+            --output table || true
+
+      - name: Read stack outputs
+        run: |
+          out() { aws cloudformation describe-stacks --stack-name "$STACK_NAME" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
+          echo "APP_URL=$(out AppUrl)" >> "$GITHUB_ENV"
+          echo "SITE_BUCKET=$(out SiteBucketName)" >> "$GITHUB_ENV"
+          echo "DISTRIBUTION_ID=$(out DistributionId)" >> "$GITHUB_ENV"
+
+      - name: Publish UI
+        working-directory: web/dist/web/browser
+        run: |
+          # Hashed bundles can be cached forever; index.html and config.json must always be revalidated.
+          aws s3 sync . "s3://$SITE_BUCKET" --delete \
+            --exclude index.html --exclude config.json \
+            --cache-control "public,max-age=31536000,immutable"
+          aws s3 cp index.html "s3://$SITE_BUCKET/index.html" --cache-control "no-cache"
+          aws s3 cp config.json "s3://$SITE_BUCKET/config.json" --cache-control "no-cache"
+          aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths "/index.html" "/config.json" > /dev/null
+
+      - name: Smoke test
+        run: |
+          # The first request after a deploy cold-starts Lambda and runs EF migrations, so allow a few retries.
+          for i in $(seq 1 8); do
+            if curl -fsS "$APP_URL/api/dashboard" -o dashboard.json; then
+              echo "Dashboard: $(cat dashboard.json)"
+              curl -fsS "$APP_URL/" | grep -q '<app-root' && echo "UI OK"
+              echo "### Deployed: $APP_URL" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Attempt $i failed; retrying in 15s..."
+            sleep 15
+          done
+          echo "Recent API errors:"
+          aws logs filter-log-events --log-group-name "/aws/lambda/$STACK_NAME-api" \
+            --start-time $(( ($(date +%s) - 900) * 1000 )) --filter-pattern '?fail ?Exception ?error' \
+            --query 'events[-40:].message' --output text || true
+          exit 1
