@@ -115,7 +115,8 @@ public static class ServiceDefaultsExtensions
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapControllers();
-        app.MapGet($"/api/{service}/health", () => Results.Ok(new { service, status = "ok", time = DateTime.UtcNow }));
+        var release = Environment.GetEnvironmentVariable("OMS_RELEASE") ?? "local";
+        app.MapGet($"/api/{service}/health", () => Results.Ok(new { service, status = "ok", release, time = DateTime.UtcNow }));
         return app;
     }
 

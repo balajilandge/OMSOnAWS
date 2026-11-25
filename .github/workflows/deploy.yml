@@ -15,6 +15,10 @@ on:
         description: Redeploy an existing release id (12-char commit SHA) instead of building. Leave empty to build this commit.
         required: false
         default: ''
+      simulate_smoke_failure:
+        description: Rollback drill - fail the smoke test on purpose so the automatic rollback runs.
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -176,7 +180,11 @@ jobs:
 
       - name: Smoke test
         id: smoke
-        run: bash infra/scripts/release.sh smoke "${{ steps.plan.outputs.target }}"
+        run: |
+          bash infra/scripts/release.sh smoke "${{ steps.plan.outputs.target }}"
+          if [ "${{ inputs.simulate_smoke_failure }}" = "true" ]; then
+            echo "::error::Rollback drill: smoke test failed on purpose (simulate_smoke_failure)"; exit 1
+          fi
 
       - name: Roll back to previous release
         if: failure() && steps.plan.outputs.previous != '' && steps.plan.outputs.previous != steps.plan.outputs.target

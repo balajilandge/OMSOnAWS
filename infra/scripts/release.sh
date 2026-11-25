@@ -140,7 +140,12 @@ cmd_smoke() {
       curl -fsS "$url/config.json" | grep -q "\"$release\"" || { echo "$app: config.json is not release $release yet"; ok=0; }
     done
     for svc in auth kyc cash orders; do
-      curl -fsS "$base/api/$svc/health" >/dev/null || { echo "$svc: health check failed"; ok=0; }
+      local health
+      if ! health=$(curl -fsS "$base/api/$svc/health"); then echo "$svc: health check failed"; ok=0; continue; fi
+      # Services built after release ids were added report theirs; it must match what we deployed.
+      if grep -q '"release"' <<< "$health" && ! grep -q "\"$release\"" <<< "$health"; then
+        echo "$svc: still serving $(sed -E 's/.*"release":"([^"]*)".*/\1/' <<< "$health")"; ok=0
+      fi
     done
     curl -fsS "$base/api/orders/funds" | grep -q '"code"' || { echo "orders: funds query failed (database?)"; ok=0; }
     if [ $ok = 1 ]; then log "Smoke test passed for $release"; return 0; fi

@@ -1,10 +1,10 @@
 import { Component, inject } from '@angular/core';
 import { Router, RouterLink, RouterOutlet } from '@angular/router';
-import { AuthStore } from '@oms/shared';
+import { AuthStore, ReleaseTag } from '@oms/shared';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, RouterLink],
+  imports: [ReleaseTag, RouterOutlet, RouterLink],
   template: `
     <header class="topbar">
       <a class="brand" routerLink="/">Alpha Invest <small>Account opening</small></a>
@@ -18,6 +18,7 @@ import { AuthStore } from '@oms/shared';
     <main class="container narrow">
       <router-outlet />
     </main>
+    <oms-release />
   `,
   styles: `.narrow { max-width: 760px; }`,
 })

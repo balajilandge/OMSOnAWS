@@ -115,3 +115,5 @@ label.check { flex-direction: row; align-items: center; color: var(--text); }
 dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: .4rem 1rem; margin: 0; font-size: .92rem;
   dt { color: var(--muted); } dd { margin: 0; } }
 tr.selected td { background: #eff6ff; }
+
+.release-tag { text-align: center; color: var(--muted); font-size: .75rem; padding: 1rem 0 1.5rem; }

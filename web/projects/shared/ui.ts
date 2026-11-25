@@ -3,6 +3,7 @@ import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { ApiService, errorMessage } from './api';
 import { AuthStore } from './auth';
+import { APP_CONFIG } from './config';
 import { UserRole } from './models';
 
 /** Coloured status pill; the CSS class is derived from the value (e.g. status-pending). */
@@ -13,6 +14,15 @@ import { UserRole } from './models';
 export class Badge {
   readonly value = input.required<string>();
   readonly label = input<string>('');
+}
+
+/** Footer showing which release this portal is running (handy when testing deploys and rollbacks). */
+@Component({
+  selector: 'oms-release',
+  template: `<footer class="release-tag">Release {{ release }}</footer>`,
+})
+export class ReleaseTag {
+  protected readonly release = inject(APP_CONFIG).release ?? 'local';
 }
 
 /** Sign-in page shared by the portals. Route data supplies role, heading and where to go next. */

@@ -10,6 +10,8 @@ import { authInterceptor } from './auth';
  */
 export interface AppConfig {
   apiBaseUrl: string;
+  /** Release id written by the deploy pipeline (absent locally). */
+  release?: string;
   apps?: { onboarding?: string; customer?: string; backoffice?: string };
 }
 
