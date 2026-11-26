@@ -2,6 +2,7 @@
 #   docs/deployment-architecture.png     <- docs/src/deployment-architecture.svg
 #   docs/OMS-on-AWS-Summary.pdf          <- docs/src/summary.html   (embeds the diagram PNG)
 #   docs/OMS-Use-Cases-and-Components.pdf <- docs/src/use-cases.html
+#   docs/AWS-Services-Used-and-Reasons.pdf <- docs/src/aws-services.html
 # Needs Microsoft Edge (or Chrome: set $env:OMS_BROWSER). Usage:  powershell -ExecutionPolicy Bypass -File docs/build-docs.ps1
 $ErrorActionPreference = 'Stop'
 $docs = $PSScriptRoot
@@ -23,7 +24,7 @@ Invoke-Browser @('--headless=new', '--disable-gpu', '--hide-scrollbars', '--forc
     "`"--screenshot=$(Join-Path $docs 'deployment-architecture.png')`"", (To-Url $wrapper))
 
 # 2. PDFs (the summary embeds the PNG built above).
-foreach ($pair in @(@('summary.html', 'OMS-on-AWS-Summary.pdf'), @('use-cases.html', 'OMS-Use-Cases-and-Components.pdf'))) {
+foreach ($pair in @(@('summary.html', 'OMS-on-AWS-Summary.pdf'), @('use-cases.html', 'OMS-Use-Cases-and-Components.pdf'), @('aws-services.html', 'AWS-Services-Used-and-Reasons.pdf'))) {
     Invoke-Browser @('--headless=new', '--disable-gpu', '--no-pdf-header-footer', '--allow-file-access-from-files',
         "`"--print-to-pdf=$(Join-Path $docs $pair[1])`"", (To-Url (Join-Path $src $pair[0])))
 }

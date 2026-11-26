@@ -155,7 +155,7 @@ Locally all four services must be running, because events are delivered over HTT
 | `jobs/Oms.Jobs` | `Oms.Jobs <job-name>`. Runs per tenant and records a `JobRun` per tenant. Exit code 1 means it failed for at least one tenant. |
 | `db/Oms.DbDeploy` | Migrates the 4 databases, ensures the service logins and seeds each tenant. Re-running it changes nothing. |
 | `web/projects/{onboarding,customer,backoffice}` | Angular 22 apps. `web/projects/shared` holds the API client (combines cross-service screens), tenant config and branding, the auth store and interceptor (tenant header, per-tenant session) and the models. |
-| `docs/` | Architecture diagram and PDFs (summary, use cases and components). Sources in `docs/src`; rebuild with `powershell -ExecutionPolicy Bypass -File docs/build-docs.ps1` after every change that affects them. |
+| `docs/` | Architecture diagram and PDFs (summary; use cases and components; AWS services used and reasons). Sources in `docs/src`; rebuild with `powershell -ExecutionPolicy Bypass -File docs/build-docs.ps1` after every change that affects them. |
 
 New migration: `dotnet ef migrations add <Name> -p api/Oms.Core -s db/Oms.DbDeploy -c <Service>DbContext -o <Service>/Migrations`
 
@@ -207,7 +207,7 @@ They are scheduled by EventBridge Scheduler: deposits and withdrawals every 30 m
 - **RDS** `db.t3.micro` SQL Server Express: covered by the free tier or free-plan credits. It is the only always-on database, shared by the 4 service databases.
 - **SQS interface endpoint:** about $7/month (one AZ). It is what lets the Lambdas reach SQS without a NAT gateway.
 - **Fargate jobs:** about $2/month at the default schedules.
-- **Secrets Manager:** about $4/month for 10 secrets.
+- **Secrets Manager:** about $3.60/month for 9 secrets.
 
 Deleting the `omsonaws` stack removes everything; RDS keeps a final snapshot.
 

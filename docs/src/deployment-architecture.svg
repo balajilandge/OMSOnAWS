@@ -179,7 +179,7 @@
   <text x="978" y="733" class="xs">APX sync: hourly</text>
   <text x="978" y="750" class="xs">outbox + saga-timeout sweep: 5 min</text>
   <rect x="1232" y="672" width="255" height="96" rx="9" fill="#fdecec" stroke="#b91c1c"/>
-  <text x="1250" y="696" class="t2">Secrets Manager (10)</text>
+  <text x="1250" y="696" class="t2">Secrets Manager (9)</text>
   <text x="1250" y="716" class="xs">DB master · 4 service-login passwords</text>
   <text x="1250" y="733" class="xs">JWT signing key</text>
   <text x="1250" y="750" class="xs">admin per tenant · SMS gateway</text>
