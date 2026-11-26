@@ -1,6 +1,7 @@
 namespace Oms.Core.Tenancy;
 
-public sealed record TenantInfo(string Code, string Name);
+/// <param name="MfaRequired">Sign-in needs a one-time code sent by SMS (customers and back office).</param>
+public sealed record TenantInfo(string Code, string Name, bool MfaRequired = true);
 
 /// <summary>
 /// The SaaS tenants (client firms). Each has its own portal URLs; every tenant-owned row carries its code and is

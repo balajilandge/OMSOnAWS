@@ -104,6 +104,7 @@ public class OrdersController(OrdersDbContext db, OrderSagaOrchestrator saga) : 
             throw new BusinessRuleException("Only pending orders can be cancelled.");
         order.Status = FundOrderStatus.Cancelled;
         await saga.CancelAsync(order);   // buy: releases the cash hold (compensation)
+        await saga.PublishOutcomesAsync();
         await db.SaveChangesAsync();
         return ToDto(order, null, await SagaState(order.Id));
     }

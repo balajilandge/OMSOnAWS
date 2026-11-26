@@ -32,6 +32,18 @@ public interface IPeriodicTask
     Task RunAsync(CancellationToken ct);
 }
 
+/// <summary>Handles one incoming envelope (tenant, de-duplication, handler). SQL services use EventConsumer; others plug in their own.</summary>
+public interface IEventProcessor
+{
+    Task ProcessAsync(EventEnvelope env, CancellationToken ct);
+}
+
+/// <summary>Sends this service's unsent outbox rows (implemented by OutboxDispatcher).</summary>
+public interface IOutboxFlusher
+{
+    Task<int> DispatchAsync(int max = 100, CancellationToken ct = default);
+}
+
 public interface IEventTransport
 {
     Task SendAsync(string service, IReadOnlyList<EventEnvelope> batch, CancellationToken ct);
@@ -57,7 +69,7 @@ internal sealed class OutboxEventPublisher<TContext>(TContext db, ITenantContext
 
 /// <summary>Sends unsent outbox rows to every subscribing service. Safe to run concurrently: consumers de-duplicate.</summary>
 public sealed class OutboxDispatcher<TContext>(TContext db, IEventTransport transport, ILogger<OutboxDispatcher<TContext>> log)
-    where TContext : OmsDbContextBase
+    : IOutboxFlusher where TContext : OmsDbContextBase
 {
     public async Task<int> DispatchAsync(int max = 100, CancellationToken ct = default)
     {
@@ -91,7 +103,8 @@ public sealed class OutboxDispatcher<TContext>(TContext db, IEventTransport tran
 }
 
 /// <summary>Handles one incoming event: tenant from the envelope, de-duplicated via the inbox, saved in one transaction.</summary>
-public sealed class EventConsumer<TContext>(IServiceProvider services, ILogger<EventConsumer<TContext>> log) where TContext : OmsDbContextBase
+public sealed class EventConsumer<TContext>(IServiceProvider services, ILogger<EventConsumer<TContext>> log)
+    : IEventProcessor where TContext : OmsDbContextBase
 {
     public async Task ProcessAsync(EventEnvelope env, CancellationToken ct)
     {
@@ -105,13 +118,7 @@ public sealed class EventConsumer<TContext>(IServiceProvider services, ILogger<E
             log.LogInformation("Skipping duplicate {Type} {Id}", env.Type, env.Id);
             return;
         }
-        if (!EventRoutes.Types.TryGetValue(env.Type, out var type)) { log.LogWarning("Unknown event type {Type}", env.Type); return; }
-        var handlerType = typeof(IEventHandler<>).MakeGenericType(type);
-        var handler = sp.GetService(handlerType);
-        if (handler is null) { log.LogWarning("No handler for {Type} in this service", env.Type); return; }
-
-        var evt = JsonSerializer.Deserialize(env.Payload, type, EventJson.Options)!;
-        await (Task)handlerType.GetMethod(nameof(IEventHandler<IntegrationEvent>.HandleAsync))!.Invoke(handler, [evt, ct])!;
+        if (!await EventHandlerInvoker.InvokeAsync(sp, env, log, ct)) return;
         db.ProcessedMessages.Add(new ProcessedMessage { MessageId = env.Id, Type = env.Type, ProcessedAt = DateTime.UtcNow });
         await db.SaveChangesAsync(ct);
         log.LogInformation("Handled {Type} {Id} for {Tenant}", env.Type, env.Id, env.Tenant);
@@ -121,6 +128,21 @@ public sealed class EventConsumer<TContext>(IServiceProvider services, ILogger<E
             try { await sp.GetRequiredService<OutboxDispatcher<TContext>>().DispatchAsync(ct: ct); }
             catch (Exception ex) { log.LogWarning(ex, "Outbox dispatch after {Type} failed; the sweeper will retry", env.Type); }
         }
+    }
+}
+
+/// <summary>Finds this service's handler for an envelope and runs it. Returns false when the service doesn't handle the type.</summary>
+public static class EventHandlerInvoker
+{
+    public static async Task<bool> InvokeAsync(IServiceProvider sp, EventEnvelope env, ILogger log, CancellationToken ct)
+    {
+        if (!EventRoutes.Types.TryGetValue(env.Type, out var type)) { log.LogWarning("Unknown event type {Type}", env.Type); return false; }
+        var handlerType = typeof(IEventHandler<>).MakeGenericType(type);
+        var handler = sp.GetService(handlerType);
+        if (handler is null) { log.LogWarning("No handler for {Type} in this service", env.Type); return false; }
+        var evt = JsonSerializer.Deserialize(env.Payload, type, EventJson.Options)!;
+        await (Task)handlerType.GetMethod(nameof(IEventHandler<IntegrationEvent>.HandleAsync))!.Invoke(handler, [evt, ct])!;
+        return true;
     }
 }
 
@@ -153,9 +175,18 @@ internal sealed class HttpEventTransport(HttpClient http, IOptions<MessagingOpti
     }
 }
 
-/// <summary>Background retry of unsent outbox rows when running as a normal process (local dev). On AWS a schedule does this.</summary>
-public sealed class OutboxSweeper<TContext>(IServiceProvider services, ILogger<OutboxSweeper<TContext>> log) : BackgroundService
-    where TContext : OmsDbContextBase
+/// <summary>Re-sends unsent outbox rows (a periodic task: every 5 s locally, every 5 min on AWS).</summary>
+public sealed class OutboxDispatchTask<TContext>(IServiceProvider services) : IPeriodicTask where TContext : OmsDbContextBase
+{
+    public async Task RunAsync(CancellationToken ct)
+    {
+        await using var scope = services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<OutboxDispatcher<TContext>>().DispatchAsync(500, ct);
+    }
+}
+
+/// <summary>Runs the periodic tasks every 5 seconds when running as a normal process (local dev). On AWS a schedule does this.</summary>
+public sealed class PeriodicTaskRunner(IServiceProvider services, ILogger<PeriodicTaskRunner> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -165,11 +196,9 @@ public sealed class OutboxSweeper<TContext>(IServiceProvider services, ILogger<O
             {
                 await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
                 foreach (var task in services.GetServices<IPeriodicTask>()) await task.RunAsync(stoppingToken);
-                await using var scope = services.CreateAsyncScope();
-                await scope.ServiceProvider.GetRequiredService<OutboxDispatcher<TContext>>().DispatchAsync(ct: stoppingToken);
             }
             catch (OperationCanceledException) { }
-            catch (Exception ex) { log.LogWarning(ex, "Outbox sweep failed"); }
+            catch (Exception ex) { log.LogWarning(ex, "Periodic task failed"); }
         }
     }
 }
@@ -186,6 +215,19 @@ public static class MessagingServiceCollectionExtensions
     public static IServiceCollection AddOmsMessaging<TContext>(this IServiceCollection services, IConfiguration config)
         where TContext : OmsDbContextBase
     {
+        services.AddOmsEventTransport(config);
+        services.AddScoped<IEventPublisher, OutboxEventPublisher<TContext>>();
+        services.AddScoped<OutboxDispatcher<TContext>>();
+        services.AddScoped<IOutboxFlusher>(sp => sp.GetRequiredService<OutboxDispatcher<TContext>>());
+        services.AddSingleton<EventConsumer<TContext>>();
+        services.AddSingleton<IEventProcessor>(sp => sp.GetRequiredService<EventConsumer<TContext>>());
+        services.AddSingleton<IPeriodicTask, OutboxDispatchTask<TContext>>();
+        return services;
+    }
+
+    /// <summary>SQS on AWS (Messaging:Transport=Sqs), HTTP between local processes otherwise.</summary>
+    public static IServiceCollection AddOmsEventTransport(this IServiceCollection services, IConfiguration config)
+    {
         services.Configure<MessagingOptions>(config.GetSection("Messaging"));
         if (string.Equals(config["Messaging:Transport"], "Sqs", StringComparison.OrdinalIgnoreCase))
         {
@@ -196,9 +238,6 @@ public static class MessagingServiceCollectionExtensions
         {
             services.AddHttpClient<IEventTransport, HttpEventTransport>();
         }
-        services.AddScoped<IEventPublisher, OutboxEventPublisher<TContext>>();
-        services.AddScoped<OutboxDispatcher<TContext>>();
-        services.AddSingleton<EventConsumer<TContext>>();
         return services;
     }
 

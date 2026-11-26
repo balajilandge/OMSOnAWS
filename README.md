@@ -5,7 +5,7 @@ A sample investment OMS, built as a **multi-tenant SaaS** for two client firms: 
 | # | Package | What | Folder | AWS |
 |---|---|---|---|---|
 | 1 | Angular builds (3) | **Customer Onboarding** (public KYC), **Customer portal** (public OMS), **Back office**. One build serves both tenants. | [`web/projects/`](web/projects) | S3 bucket each + one CloudFront URL per portal **per tenant** |
-| 2 | Lambda packages (4) | **Auth**, **KYC**, **Cash Management**, **Fund Order Management** microservices (ASP.NET Core 10) | [`api/`](api) | Each package runs as 2 Lambdas: the HTTP API behind API Gateway, and the SQS events consumer |
+| 2 | Lambda packages (5) | **Auth**, **KYC**, **Cash Management**, **Fund Order Management** and **Notifications** (SMS) microservices (ASP.NET Core 10) | [`api/`](api) | Each package runs as 2 Lambdas: the HTTP API behind API Gateway, and the SQS events consumer. Notifications runs outside the VPC and uses DynamoDB. |
 | 3 | Container image | Batch jobs: **ANB Cash Deposit**, **ANB Withdrawals**, **APX Sync** (each run covers every tenant) | [`jobs/Oms.Jobs`](jobs/Oms.Jobs) | ECS Fargate tasks on EventBridge schedules |
 | 4 | Database package | EF Core migrations for the 4 service databases, plus service logins, reference data per tenant and an idempotent SQL script per database | [`db/Oms.DbDeploy`](db/Oms.DbDeploy), `api/Oms.Core/{Auth,Kyc,Cash,Orders}/Migrations` | One-off ECS task → RDS SQL Server Express |
 
@@ -15,7 +15,8 @@ A sample investment OMS, built as a **multi-tenant SaaS** for two client firms: 
              └─ Back office (CloudFront → S3) ─┘                           ├─► Lambda KYC    ──► OmsKyc    │ one RDS SQL Server
                                                                            ├─► Lambda Cash   ──► OmsCash   │ Express instance,
                                                                            └─► Lambda Orders ──► OmsOrders ┘ a login per service
-   outbox ──► SQS (VPC endpoint) ──► auth/kyc/cash/orders-events queues ──► events Lambdas (+ DLQs)
+   outbox ──► SQS (VPC endpoint) ──► auth/kyc/cash/orders/notify-events queues ──► events Lambdas (+ DLQs)
+   Notifications (outside VPC, DynamoDB) ──► ISmsGateway ──► external SMS provider (placeholder: simulated)
    EventBridge Scheduler ─► ECS Fargate: anb-cash-deposit | anb-withdrawals (OmsCash) | apx-sync (OmsOrders)
    Deploy pipeline       ─► ECS Fargate: db-deploy (migrations for all 4 databases)
 ```
@@ -37,7 +38,10 @@ The four databases (`OmsAuth`, `OmsKyc`, `OmsCash`, `OmsOrders`) share one RDS i
 
 | Event | From → To | Effect |
 |---|---|---|
-| `CustomerRegistered` | Auth → KYC | KYC customer record |
+| `CustomerRegistered` | Auth → KYC, Notify | KYC customer record; Notifications keeps the mobile number |
+| `CustomerPhoneVerified` | Auth → Notify | The verified mobile number |
+| `SendOtpSms` | Auth → Notify | Send a sign-in or verification code by SMS |
+| `OrderOutcome` | Orders (saga) → Notify | Order confirmed / rejected / failed SMS |
 | `KycStatusChanged` | KYC → Auth, Cash, Orders | Auth shows the status; on approval Cash opens the account and Orders allows trading |
 
 ### Order saga (Orders → Cash)
@@ -57,6 +61,23 @@ The Fund Orders service checks balances and moves cash only through the Cash ser
   - A reservation that never gets an answer: the order is rejected and any hold released.
   - A debit or credit that never gets an answer: the saga is marked **NeedsAttention**. The back office shows a count of these on its dashboard.
 - **Visibility.** The back-office *Fund orders* page shows each order's saga state; click the order number to see every step.
+
+### Sign-in MFA and SMS (Notifications service)
+
+- **Registration** needs a mobile number in international format (e.g. `+966501234567`). Auth texts a 6-digit code to it; entering the code verifies the number and returns the token.
+- **Sign-in (MFA, all users of both tenants).** `POST /api/auth/login` checks the password and returns a code challenge (masked number, expiry), **not** a token. `POST /api/auth/login/verify` with the code returns the token; `POST /api/auth/login/resend` sends a new code. Rules:
+  - Codes are valid for 5 minutes and stored only as a keyed hash.
+  - 5 wrong codes lock the challenge.
+  - A code can be re-sent at most 3 times, 60 seconds apart.
+  - A code only works on its own tenant's URL.
+  - Whether MFA is required is set per tenant (`TenantInfo.MfaRequired`).
+- **Order SMS.** When an order's saga finishes, Orders publishes `OrderOutcome`: confirmed (units, NAV, amount), rejected (with the reason), or failed and reversed. A customer's own cancellation sends nothing.
+- **Notifications service** ([`api/Oms.Notify.Api`](api/Oms.Notify.Api)):
+  - Runs outside the VPC so it can reach an external gateway.
+  - Its DynamoDB table `omsonaws-notify` holds customer contacts, the SMS log (number and code masked) and the inbox.
+  - Each tenant has its own sender ID and texts (`AlphaCap`, `AlRajhiCap`).
+- **Gateway placeholder.** `ISmsGateway` currently uses `SimulatedSmsGateway`, which records each message instead of sending it. `HttpSmsGateway` is the placeholder for the real provider, with the integration steps as TODOs. To switch: implement it, fill in the `omsonaws/sms-gateway` secret, and set `Sms__Provider=Http`.
+- **Test mode (internal environment only).** The stack parameter `SmsTestMode=true` returns the code in the sign-in response and shows it in the back-office **SMS log**, so testers can sign in while SMS is simulated. **Set it to `false` wherever real SMS are sent.**
 
 How delivery works:
 - **Outbox.** Events are written to the service's `OutboxMessages` table in the same transaction as the change, and sent after the request.
@@ -88,6 +109,7 @@ dotnet run --project api/Oms.Auth.Api   --launch-profile http   # :5101
 dotnet run --project api/Oms.Kyc.Api    --launch-profile http   # :5102
 dotnet run --project api/Oms.Cash.Api   --launch-profile http   # :5103
 dotnet run --project api/Oms.Orders.Api --launch-profile http   # :5104
+dotnet run --project api/Oms.Notify.Api --launch-profile http   # :5105 (SMS: simulated; sign-in codes are shown in test mode)
 cd web && npm install
 npm run start:onboarding    # http://localhost:4201          (add ?tenant=ARC to switch tenant; remembered per tab)
 npm run start:customer      # http://localhost:4202
@@ -107,6 +129,7 @@ Locally all four services must be running, because events are delivered over HTT
 | `api/Oms.Core/Messaging` | Event contracts and routes, outbox publisher, dispatcher, consumer (inbox), SQS and HTTP transports, local sweeper |
 | `api/Oms.Core/{Auth,Kyc,Cash,Orders}` | Each service's entities, DbContext, migrations and reference data |
 | `api/Oms.ServiceDefaults` | Shared hosting: Lambda/Kestrel, tenant middleware, JWT, ProblemDetails, `/api/{svc}/health`, Swagger at `/api/{svc}/swagger`, and the events-consumer mode (`OMS_LAMBDA_MODE=events`) |
+| `api/Oms.Notify.Api` | Notifications: SMS sender (gateway placeholder), DynamoDB (or in-memory locally) store, back-office SMS log |
 | `api/Oms.{Auth,Kyc,Cash,Orders}.Api` | Controllers and event handlers of each microservice |
 | `jobs/Oms.Jobs` | `Oms.Jobs <job-name>`. Runs per tenant and records a `JobRun` per tenant. Exit code 1 means it failed for at least one tenant. |
 | `db/Oms.DbDeploy` | Migrates the 4 databases, ensures the service logins and seeds each tenant. Re-running it changes nothing. |
@@ -130,7 +153,7 @@ Runs on every push to `main` that touches app code or infra.
 |---|---|
 | **Build** | 4 Lambda zips, 3 Angular builds, an idempotent SQL script per database, and 2 container images. Stored immutably under the release id (first 12 chars of the commit SHA): `s3://omsonaws-artifacts-<acct>/releases/<id>/` and ECR tag `<id>`. The manifest is written last. |
 | **DB** | Manual RDS snapshot (`omsonaws-predeploy-*`, newest 3 kept). Then the stack is updated with only the new DB package, and the `db-deploy` ECS task migrates all 4 databases and ensures the service logins. If it fails, the pipeline stops and the apps stay on the old release. |
-| **Apps** | The stack is updated with `ReleaseId=<id>`: the 8 Lambdas (4 API, 4 events) and 3 job task definitions switch together. |
+| **Apps** | The stack is updated with `ReleaseId=<id>`: the 10 Lambdas (5 API, 5 events) and 3 job task definitions switch together. |
 | **Portals** | The 3 builds sync to their buckets with a `config.<tenant>.json` per tenant; all 6 distributions are invalidated. |
 | **Smoke test** | For each tenant: every portal serves this release and that tenant's config, every service's `/health` reports the release, and the tenant sees only its own funds from its database. |
 | **Auto-rollback** | If any step after the build fails, the previous release's Lambdas, jobs and portals are redeployed and smoke-tested. |
@@ -149,7 +172,8 @@ They are scheduled by EventBridge Scheduler: deposits and withdrawals every 30 m
 |---|---|
 | `omsonaws/db-master` | RDS master login. Used only by `db-deploy` (to create the databases and logins), plus the fallback settings for releases before the split |
 | `omsonaws/db-{auth,kyc,cash,orders}` | Each service's own SQL login password: the Lambdas via a dynamic reference, the jobs via task-definition secrets |
-| `omsonaws/jwt-signing-key` | Auth signs tokens; all services validate with it |
+| `omsonaws/jwt-signing-key` | Auth signs tokens (and keys the code hashes); all services validate with it |
+| `omsonaws/sms-gateway` | External SMS gateway URL and API key: a **placeholder** until a provider is chosen |
 | `omsonaws/backoffice-admin-{alc,arc}` | Each tenant's first back-office login (`admin@alc.local`, `admin@arc.local`), created by `db-deploy`. Read the password in the Secrets Manager console |
 
 ### Monitoring events
@@ -161,7 +185,7 @@ They are scheduled by EventBridge Scheduler: deposits and withdrawals every 30 m
 - **RDS** `db.t3.micro` SQL Server Express: covered by the free tier or free-plan credits. It is the only always-on database, shared by the 4 service databases.
 - **SQS interface endpoint:** about $7/month (one AZ). It is what lets the Lambdas reach SQS without a NAT gateway.
 - **Fargate jobs:** about $2/month at the default schedules.
-- **Secrets Manager:** about $3/month for 9 secrets.
+- **Secrets Manager:** about $4/month for 10 secrets.
 
 Deleting the `omsonaws` stack removes everything; RDS keeps a final snapshot.
 

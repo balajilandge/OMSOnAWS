@@ -19,35 +19,35 @@ public class KycStatusChangedHandler(OrdersDbContext db) : IEventHandler<KycStat
 // Replies from the Cash service to the order saga orchestrator (handled once each; the consumer saves).
 public class CashReservedHandler(OrderSagaOrchestrator saga) : IEventHandler<CashReserved>
 {
-    public Task HandleAsync(CashReserved e, CancellationToken ct) => saga.OnReservedAsync(e, ct);
+    public async Task HandleAsync(CashReserved e, CancellationToken ct) { await saga.OnReservedAsync(e, ct); await saga.PublishOutcomesAsync(ct); }
 }
 
 public class CashReservationFailedHandler(OrderSagaOrchestrator saga) : IEventHandler<CashReservationFailed>
 {
-    public Task HandleAsync(CashReservationFailed e, CancellationToken ct) => saga.OnReservationFailedAsync(e, ct);
+    public async Task HandleAsync(CashReservationFailed e, CancellationToken ct) { await saga.OnReservationFailedAsync(e, ct); await saga.PublishOutcomesAsync(ct); }
 }
 
 public class CashCapturedHandler(OrderSagaOrchestrator saga) : IEventHandler<CashCaptured>
 {
-    public Task HandleAsync(CashCaptured e, CancellationToken ct) => saga.OnCapturedAsync(e, ct);
+    public async Task HandleAsync(CashCaptured e, CancellationToken ct) { await saga.OnCapturedAsync(e, ct); await saga.PublishOutcomesAsync(ct); }
 }
 
 public class CashCaptureFailedHandler(OrderSagaOrchestrator saga) : IEventHandler<CashCaptureFailed>
 {
-    public Task HandleAsync(CashCaptureFailed e, CancellationToken ct) => saga.OnCaptureFailedAsync(e, ct);
+    public async Task HandleAsync(CashCaptureFailed e, CancellationToken ct) { await saga.OnCaptureFailedAsync(e, ct); await saga.PublishOutcomesAsync(ct); }
 }
 
 public class CashReleasedHandler(OrderSagaOrchestrator saga) : IEventHandler<CashReleased>
 {
-    public Task HandleAsync(CashReleased e, CancellationToken ct) => saga.OnReleasedAsync(e, ct);
+    public async Task HandleAsync(CashReleased e, CancellationToken ct) { await saga.OnReleasedAsync(e, ct); await saga.PublishOutcomesAsync(ct); }
 }
 
 public class CashCreditedHandler(OrderSagaOrchestrator saga) : IEventHandler<CashCredited>
 {
-    public Task HandleAsync(CashCredited e, CancellationToken ct) => saga.OnCreditedAsync(e, ct);
+    public async Task HandleAsync(CashCredited e, CancellationToken ct) { await saga.OnCreditedAsync(e, ct); await saga.PublishOutcomesAsync(ct); }
 }
 
 public class CashCreditFailedHandler(OrderSagaOrchestrator saga) : IEventHandler<CashCreditFailed>
 {
-    public Task HandleAsync(CashCreditFailed e, CancellationToken ct) => saga.OnCreditFailedAsync(e, ct);
+    public async Task HandleAsync(CashCreditFailed e, CancellationToken ct) { await saga.OnCreditFailedAsync(e, ct); await saga.PublishOutcomesAsync(ct); }
 }

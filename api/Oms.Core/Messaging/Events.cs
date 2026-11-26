@@ -50,12 +50,30 @@ public sealed record CashCredited(Guid SagaId, int OrderId, decimal BalanceAfter
 /// <summary>Reply: the credit failed; the orchestrator compensates.</summary>
 public sealed record CashCreditFailed(Guid SagaId, int OrderId, string Reason) : IntegrationEvent;
 
+// ---- Notifications (SMS) ----
+
+/// <summary>
+/// Command: Auth → Notifications. Deliver a one-time password by SMS. The code is only in this message (never logged,
+/// masked in the SMS log); Auth keeps just its hash.
+/// </summary>
+public sealed record SendOtpSms(Guid ChallengeId, int UserId, string Phone, string Code, string Purpose, DateTime ExpiresAt) : IntegrationEvent;
+
+/// <summary>Orders → Notifications: an order's saga finished (Completed, Rejected or Failed); the customer gets an SMS.</summary>
+public sealed record OrderOutcome(int OrderId, string OrderNumber, int CustomerId, OrderSide Side, string FundCode, string FundName,
+    decimal? Units, decimal? Nav, decimal? Amount, string Outcome, string? Reason) : IntegrationEvent;
+
+/// <summary>Auth → Notifications: a customer's verified mobile number (registration or change).</summary>
+public sealed record CustomerPhoneVerified(int CustomerId, string FullName, string Phone) : IntegrationEvent;
+
 /// <summary>Which services consume which event (one SQS queue per service).</summary>
 public static class EventRoutes
 {
     public static readonly IReadOnlyDictionary<string, string[]> Subscribers = new Dictionary<string, string[]>
     {
-        [nameof(CustomerRegistered)] = ["kyc"],
+        [nameof(CustomerRegistered)] = ["kyc", "notify"],
+        [nameof(CustomerPhoneVerified)] = ["notify"],
+        [nameof(SendOtpSms)] = ["notify"],
+        [nameof(OrderOutcome)] = ["notify"],
         [nameof(KycStatusChanged)] = ["auth", "cash", "orders"],
         [nameof(ReserveCash)] = ["cash"],
         [nameof(CaptureCash)] = ["cash"],
@@ -76,9 +94,10 @@ public static class EventRoutes
         typeof(ReserveCash), typeof(CaptureCash), typeof(ReleaseCash), typeof(CreditCash),
         typeof(CashReserved), typeof(CashReservationFailed), typeof(CashCaptured), typeof(CashCaptureFailed),
         typeof(CashReleased), typeof(CashCredited), typeof(CashCreditFailed),
+        typeof(SendOtpSms), typeof(OrderOutcome), typeof(CustomerPhoneVerified),
     }.ToDictionary(t => t.Name);
 
-    public static readonly string[] Services = ["auth", "kyc", "cash", "orders"];
+    public static readonly string[] Services = ["auth", "kyc", "cash", "orders", "notify"];
 }
 
 /// <summary>What goes on the wire: the event JSON plus its id (for de-duplication), type and tenant.</summary>

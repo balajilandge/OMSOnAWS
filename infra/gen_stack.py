@@ -6,6 +6,8 @@ import sys
 OUT = sys.argv[1] if len(sys.argv) > 1 else "infra/oms-stack.yml"
 SERVICES = [("auth", "Auth", "Auth service"), ("kyc", "Kyc", "KYC service"), ("cash", "Cash", "Cash Management service"),
             ("orders", "Orders", "Fund Order Management service")]
+# Services with an SQS queue: the four SQL services plus Notifications (outside the VPC, DynamoDB).
+QUEUE_SERVICES = SERVICES + [("notify", "Notify", "Notifications service")]
 TENANTS = [("alc", "Alc", "ALC", "Alpha Capital"), ("arc", "Arc", "ARC", "Al Rajhi Capital")]
 APPS = [("onboarding", "Onboarding", "onboarding (KYC) portal"), ("customer", "Customer", "customer portal"), ("backoffice", "Backoffice", "back office")]
 DB_HOST = "Server=${Database.Endpoint.Address},${Database.Endpoint.Port}"
@@ -32,8 +34,8 @@ AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
   OMSOnAWS internal environment (multi-tenant SaaS: ALC - Alpha Capital, ARC - Al Rajhi Capital). Four package types:
   (1) three Angular portals on S3 + CloudFront, one set of CloudFront URLs per tenant (the URL fixes the tenant);
-  (2) four .NET Lambda microservices (auth, kyc, cash, orders) behind one API Gateway HTTP API, each with its own
-      database and an SQS consumer Lambda for integration events (transactional outbox);
+  (2) .NET Lambda microservices behind one API Gateway HTTP API: auth, kyc, cash, orders (each with its own SQL
+      database and an SQS consumer Lambda; transactional outbox) and notify (SMS; outside the VPC, DynamoDB);
   (3) ECS Fargate batch jobs on EventBridge schedules (ANB cash deposit, ANB withdrawals, APX sync);
   (4) the SQL Server database package (EF Core migrations for the four service databases) run as a one-off ECS task.
   All four service databases (OmsAuth, OmsKyc, OmsCash, OmsOrders) share one RDS SQL Server Express instance for now;
@@ -56,6 +58,13 @@ Parameters:
   DbInstanceClass:
     Type: String
     Default: db.t3.micro
+  SmsTestMode:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: >-
+      Internal test environments only. With the simulated SMS gateway, return sign-in codes in the API response and
+      show them in the back-office SMS log so testers can sign in. Must be 'false' wherever real SMS are sent.
   JobsScheduleState:
     Type: String
     Default: ENABLED
@@ -191,21 +200,23 @@ w("""
   # =====================================================================================
 """)
 
-for svc, Name, desc in SERVICES:
+for svc, Name, desc in QUEUE_SERVICES:
     w(f"""  {Name}EventsDlq:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub ${{AWS::StackName}}-{svc}-events-dlq
+      SqsManagedSseEnabled: true
       MessageRetentionPeriod: 1209600   # 14 days to inspect and redrive
   {Name}EventsQueue:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub ${{AWS::StackName}}-{svc}-events
+      SqsManagedSseEnabled: true        # messages (e.g. sign-in codes) are encrypted at rest
       VisibilityTimeout: 360            # 6x the consumer Lambda timeout
       RedrivePolicy: {{ deadLetterTargetArn: !GetAtt {Name}EventsDlq.Arn, maxReceiveCount: 5 }}
 """)
 
-queue_arns = "\n".join(f"                  - !GetAtt {Name}EventsQueue.Arn" for _, Name, _ in SERVICES)
+queue_arns = "\n".join(f"                  - !GetAtt {Name}EventsQueue.Arn" for _, Name, _ in QUEUE_SERVICES)
 w(f"""
   # =====================================================================================
   # (2) Lambda microservices behind one HTTP API, plus an events (SQS consumer) Lambda each
@@ -260,7 +271,9 @@ def service_env(svc, Name, indent, events=False):
         "Jwt__SigningKey: !Sub '{{resolve:secretsmanager:${JwtSecret}}}'",
         "Messaging__Transport: Sqs",
     ]
-    lines += [f"Messaging__Queues__{s}: !Ref {N}EventsQueue" for s, N, _ in SERVICES]
+    lines += [f"Messaging__Queues__{s}: !Ref {N}EventsQueue" for s, N, _ in QUEUE_SERVICES]
+    if svc == "auth":
+        lines.append("Mfa__ExposeCodeInResponse: !Ref SmsTestMode   # test environments only (simulated SMS)")
     lines += [
         "# Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.",
         f"ConnectionStrings__OmsDb: !Sub '{LEGACY_CS}'",
@@ -346,7 +359,9 @@ for svc, Name, desc in SERVICES:
         RetryPolicy: {{ MaximumRetryAttempts: 0 }}
 """)
 
-queue_arns_task = "\n".join(f"                  - !GetAtt {Name}EventsQueue.Arn" for _, Name, _ in SERVICES)
+w('\n  # =====================================================================================\n  # Notifications microservice (SMS): outside the VPC so it can reach an external SMS gateway; data in DynamoDB\n  # =====================================================================================\n  NotifyTable:\n    Type: AWS::DynamoDB::Table\n    Properties:\n      TableName: !Sub ${AWS::StackName}-notify\n      BillingMode: PAY_PER_REQUEST\n      AttributeDefinitions:\n        - { AttributeName: PK, AttributeType: S }\n        - { AttributeName: SK, AttributeType: S }\n      KeySchema:\n        - { AttributeName: PK, KeyType: HASH }\n        - { AttributeName: SK, KeyType: RANGE }\n      TimeToLiveSpecification: { AttributeName: ExpiresAt, Enabled: true }\n      SSESpecification: { SSEEnabled: true }\n\n  # Placeholder: fill in the provider\'s base URL and API key when the real SMS gateway is integrated (Sms:Provider=Http).\n  SmsGatewaySecret:\n    Type: AWS::SecretsManager::Secret\n    Properties:\n      Name: !Sub ${AWS::StackName}/sms-gateway\n      Description: External SMS gateway credentials (placeholder until a provider is chosen).\n      SecretString: \'{"baseUrl":"https://sms-provider.example/api","apiKey":"REPLACE_ME"}\'\n\n  NotifyRole:\n    Type: AWS::IAM::Role\n    Properties:\n      AssumeRolePolicyDocument:\n        Version: \'2012-10-17\'\n        Statement:\n          - { Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: sts:AssumeRole }\n      ManagedPolicyArns:\n        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole\n      Policies:\n        - PolicyName: notify\n          PolicyDocument:\n            Version: \'2012-10-17\'\n            Statement:\n              - Effect: Allow\n                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem, dynamodb:Query]\n                Resource: !GetAtt NotifyTable.Arn\n              - Effect: Allow\n                Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:ChangeMessageVisibility, sqs:GetQueueAttributes]\n                Resource: !GetAtt NotifyEventsQueue.Arn\n\n  NotifyLogGroup:\n    Type: AWS::Logs::LogGroup\n    Properties: { LogGroupName: !Sub \'/aws/lambda/${AWS::StackName}-notify\', RetentionInDays: 14 }\n  NotifyFunction:\n    Type: AWS::Lambda::Function\n    DependsOn: NotifyLogGroup\n    Properties:\n      FunctionName: !Sub ${AWS::StackName}-notify\n      Description: !Sub \'OMS Notifications service API (SMS log), release ${ReleaseId}\'\n      Runtime: dotnet10\n      Handler: Oms.Notify.Api\n      MemorySize: 512\n      Timeout: 30\n      Role: !GetAtt NotifyRole.Arn\n      Code: { S3Bucket: !Ref ArtifactsBucket, S3Key: !Sub \'releases/${ReleaseId}/lambda/notify.zip\' }\n      Environment:\n        Variables:\n          ASPNETCORE_ENVIRONMENT: Production\n          OMS_RELEASE: !Ref ReleaseId\n          Jwt__SigningKey: !Sub \'{{resolve:secretsmanager:${JwtSecret}}}\'\n          Messaging__Transport: Sqs\n          Notify__Store: DynamoDb\n          Notify__Table: !Ref NotifyTable\n          Sms__Provider: Simulated          # placeholder gateway; \'Http\' = real provider adapter (not implemented yet)\n          Sms__ExposeSimulatedOtp: !Ref SmsTestMode\n          Sms__Http__BaseUrl: !Sub \'{{resolve:secretsmanager:${SmsGatewaySecret}:SecretString:baseUrl}}\'\n          Sms__Http__ApiKey: !Sub \'{{resolve:secretsmanager:${SmsGatewaySecret}:SecretString:apiKey}}\'\n  NotifyPermission:\n    Type: AWS::Lambda::Permission\n    Properties:\n      FunctionName: !Ref NotifyFunction\n      Action: lambda:InvokeFunction\n      Principal: apigateway.amazonaws.com\n      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ServicesApi}/*\n  NotifyIntegration:\n    Type: AWS::ApiGatewayV2::Integration\n    Properties: { ApiId: !Ref ServicesApi, IntegrationType: AWS_PROXY, IntegrationUri: !GetAtt NotifyFunction.Arn, PayloadFormatVersion: \'2.0\' }\n  NotifyRoute:\n    Type: AWS::ApiGatewayV2::Route\n    Properties: { ApiId: !Ref ServicesApi, RouteKey: \'ANY /api/notify/{proxy+}\', Target: !Sub \'integrations/${NotifyIntegration}\' }\n\n  NotifyEventsLogGroup:\n    Type: AWS::Logs::LogGroup\n    Properties: { LogGroupName: !Sub \'/aws/lambda/${AWS::StackName}-notify-events\', RetentionInDays: 14 }\n  NotifyEventsFunction:\n    Type: AWS::Lambda::Function\n    DependsOn: NotifyEventsLogGroup\n    Properties:\n      FunctionName: !Sub ${AWS::StackName}-notify-events\n      Description: !Sub \'OMS Notifications service SMS sender (SQS consumer), release ${ReleaseId}\'\n      Runtime: dotnet10\n      Handler: Oms.Notify.Api\n      MemorySize: 512\n      Timeout: 60\n      Role: !GetAtt NotifyRole.Arn\n      Code: { S3Bucket: !Ref ArtifactsBucket, S3Key: !Sub \'releases/${ReleaseId}/lambda/notify.zip\' }\n      Environment:\n        Variables:\n          ASPNETCORE_ENVIRONMENT: Production\n          OMS_RELEASE: !Ref ReleaseId\n          OMS_LAMBDA_MODE: events\n          Jwt__SigningKey: !Sub \'{{resolve:secretsmanager:${JwtSecret}}}\'\n          Messaging__Transport: Sqs\n          Notify__Store: DynamoDb\n          Notify__Table: !Ref NotifyTable\n          Sms__Provider: Simulated          # placeholder gateway; \'Http\' = real provider adapter (not implemented yet)\n          Sms__ExposeSimulatedOtp: !Ref SmsTestMode\n          Sms__Http__BaseUrl: !Sub \'{{resolve:secretsmanager:${SmsGatewaySecret}:SecretString:baseUrl}}\'\n          Sms__Http__ApiKey: !Sub \'{{resolve:secretsmanager:${SmsGatewaySecret}:SecretString:apiKey}}\'\n  NotifyEventsMapping:\n    Type: AWS::Lambda::EventSourceMapping\n    Properties:\n      EventSourceArn: !GetAtt NotifyEventsQueue.Arn\n      FunctionName: !Ref NotifyEventsFunction\n      BatchSize: 10\n      FunctionResponseTypes: [ReportBatchItemFailures]\n')
+
+queue_arns_task = "\n".join(f"                  - !GetAtt {Name}EventsQueue.Arn" for _, Name, _ in QUEUE_SERVICES)
 w(f"""
   # =====================================================================================
   # (3) ECS batch jobs + (4) DB deploy task
@@ -407,7 +422,7 @@ for Logical, job, Name, desc, rate in JOBS:
     if Name == "Orders":
         messaging = "\n" + "\n".join(
             ["            - { Name: Messaging__Transport, Value: Sqs }"] +
-            [f"            - {{ Name: Messaging__Queues__{s}, Value: !Ref {N}EventsQueue }}" for s, N, _ in SERVICES])
+            [f"            - {{ Name: Messaging__Queues__{s}, Value: !Ref {N}EventsQueue }}" for s, N, _ in QUEUE_SERVICES])
     w(f"""
   {Logical}Task:
     Type: AWS::ECS::TaskDefinition
@@ -465,6 +480,9 @@ w(f"""
             - {{ Name: DOTNET_ENVIRONMENT, Value: Production }}
             - {{ Name: OMS_RELEASE, Value: !Ref DbReleaseId }}
             # Master login: creates the four service databases and their logins, then applies the migrations.
+            # Placeholder admin mobile numbers for sign-in codes (simulated SMS); change them for real SMS.
+            - {{ Name: Seed__ALC__AdminPhone, Value: '+966500000101' }}
+            - {{ Name: Seed__ARC__AdminPhone, Value: '+966500000201' }}
             - {{ Name: ConnectionStrings__Master, Value: !Sub '{DB_HOST};Database=master;User Id=omsadmin;{DB_OPTS}' }}
           Secrets:
 {db_secrets}
@@ -639,6 +657,11 @@ for app, App, _ in APPS:
 for svc, Name, _ in SERVICES:
     w(f"""  {Name}EventsDlqUrl:
     Value: !Ref {Name}EventsDlq
+""")
+w("""  NotifyEventsDlqUrl:
+    Value: !Ref NotifyEventsDlq
+  NotifyTableName:
+    Value: !Ref NotifyTable
 """)
 w("""  ApiUrl:
     Value: !GetAtt ServicesApi.ApiEndpoint

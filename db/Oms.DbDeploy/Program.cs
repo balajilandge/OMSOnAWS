@@ -33,7 +33,8 @@ foreach (var tenant in Tenants.All)
     await using var orders = new OrdersDbContext(Deploy.Options<OrdersDbContext>(config, "Orders"), context);
     var added = new[]
     {
-        await AuthReferenceData.SeedAdminAsync(auth, tenant.Code, config[$"Seed:{tenant.Code}:AdminEmail"], config[$"Seed:{tenant.Code}:AdminPassword"]),
+        await AuthReferenceData.SeedAdminAsync(auth, tenant.Code, config[$"Seed:{tenant.Code}:AdminEmail"], config[$"Seed:{tenant.Code}:AdminPassword"],
+            config[$"Seed:{tenant.Code}:AdminPhone"]),
         await OrdersReferenceData.SeedFundsAsync(orders, tenant.Code),
     }.Where(x => x is not null).ToList();
     Console.WriteLine($"Reference data {tenant.Code} ({tenant.Name}): {(added.Count == 0 ? "already present" : "added " + string.Join("; ", added))}");

@@ -5,7 +5,7 @@ import { APP_CONFIG } from './config';
 import {
   AuthResponse, BackOfficeDashboard, CashAccount, CashRequest, CashRequestStatus, CashRequestType, CustomerSummary, Fund,
   FundOrder, FundOrderStatus, FundUpsert, JobRun, KycApplication, KycApplicationStatus, KycSubmission, MyCash, MyKyc,
-  OrderSaga, PlaceOrder, Portfolio, Register, User,
+  LoginResult, MfaChallenge, OrderSaga, PlaceOrder, Portfolio, Register, SmsLogEntry, User,
 } from './models';
 
 type KycCustomer = Omit<CustomerSummary, 'accountNumber' | 'cashBalance' | 'cashAvailable'>;
@@ -32,8 +32,15 @@ export class ApiService {
   }
 
   // ---- Auth service ----
-  register(r: Register) { return this.http.post<AuthResponse>(`${this.base}/auth/register`, r); }
-  login(email: string, password: string) { return this.http.post<AuthResponse>(`${this.base}/auth/login`, { email, password }); }
+  /** Registration returns a mobile-verification code challenge; verifyOtp completes it with a session. */
+  register(r: Register) { return this.http.post<LoginResult>(`${this.base}/auth/register`, r); }
+  /** With sign-in MFA the result is a code challenge (sent by SMS), not a session. */
+  login(email: string, password: string) { return this.http.post<LoginResult>(`${this.base}/auth/login`, { email, password }); }
+  verifyOtp(challengeId: string, code: string) { return this.http.post<LoginResult>(`${this.base}/auth/login/verify`, { challengeId, code }); }
+  resendOtp(challengeId: string) { return this.http.post<MfaChallenge>(`${this.base}/auth/login/resend`, { challengeId }); }
+
+  // ---- Notifications service ----
+  smsLog(take = 100) { return this.http.get<SmsLogEntry[]>(`${this.base}/notify/messages`, { params: this.params({ take }) }); }
   me() { return this.http.get<User>(`${this.base}/auth/me`); }
 
   // ---- KYC service ----

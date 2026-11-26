@@ -56,6 +56,7 @@
   <li>three Angular portals, each with its own URLs for each tenant;</li>
   <li>four .NET 10 microservices on AWS Lambda, each with its own database;</li>
   <li>integration events between the services over Amazon SQS, with an orchestrated saga for the order cash steps;</li>
+  <li>a Notifications service for SMS (sign-in codes and order confirmations), with the external SMS gateway as a placeholder;</li>
   <li>three batch jobs on ECS Fargate;</li>
   <li>a SQL Server database package.</li>
 </ul>
@@ -81,6 +82,8 @@
   <tr><td>SQL Server database package</td><td>EF Core migrations for the 4 service databases, shipped as a container (<code>db-deploy</code>), plus an idempotent SQL script per database for review</td></tr>
   <tr><td><b>Separate database per microservice</b> (scale independently)</td><td><code>OmsAuth</code>, <code>OmsKyc</code>, <code>OmsCash</code> and <code>OmsOrders</code>, each with its own SQL login. They share one RDS instance for now; any of them can move to its own instance by changing a connection string.</td></tr>
   <tr><td><b>Orders uses Cash through a saga</b> (balance check and debit)</td><td>Fund Orders orchestrates every cash step as commands to the Cash service (reserve, debit, credit, release), with replies, compensation, timeouts and a per-order step log.</td></tr>
+  <tr><td><b>Sign-in MFA by SMS</b></td><td>Customers and back-office users enter a 6-digit code sent to their verified mobile number. Mobile numbers are verified at registration.</td></tr>
+  <tr><td><b>Order confirmation SMS</b> (gateway as placeholder)</td><td>Each order sends an SMS when its saga finishes: confirmed, rejected or failed. The SMS gateway call is a placeholder (<i>simulated</i>) behind an interface, ready for a real provider.</td></tr>
   <tr><td><b>SaaS multi-tenancy</b> (ALC and ARC)</td><td>A tenant id on every row, with automatic filters. The tenant comes from the portal URL and is confirmed by the login token. Each tenant has its own branding, admin and funds.</td></tr>
   <tr><td>Rollback plan</td><td>Immutable releases, automatic rollback on a failed smoke test, manual redeploy of any earlier release, and a database snapshot before every migration</td></tr>
 </table>
@@ -97,6 +100,7 @@
   <tr><td>CloudFront (×6) + S3 (×3)</td><td>One distribution per portal per tenant, all serving the same bucket and build. A CloudFront function serves <code>config.&lt;tenant&gt;.json</code> as <code>/config.json</code> and rewrites portal routes to the app. The <code>/api/*</code> route goes to API Gateway with the tenant header attached.</td></tr>
   <tr><td>API Gateway HTTP API</td><td><code>ANY /api/{svc}/{proxy+}</code>, one route per service. Swagger UI at <code>/api/{svc}/swagger</code>.</td></tr>
   <tr><td>Lambda (×8, dotnet10)</td><td>The 4 HTTP APIs plus 4 events consumers (the same package with <code>OMS_LAMBDA_MODE=events</code>), all in the default VPC.</td></tr>
+  <tr><td>Notifications (Lambda ×2) + DynamoDB</td><td>The SMS service, running outside the VPC so it can reach an external gateway. Its DynamoDB table <code>omsonaws-notify</code> holds customer contacts, the masked SMS log and processed message ids. The gateway credentials secret <code>omsonaws/sms-gateway</code> is a placeholder.</td></tr>
   <tr><td>Amazon SQS</td><td>One queue per consuming service plus a dead-letter queue each (after 5 attempts). The Lambdas reach SQS through an interface VPC endpoint, so no NAT gateway is needed.</td></tr>
   <tr><td>RDS SQL Server Express</td><td>db.t3.micro, private. Holds the 4 service databases, each reachable only with its service's login.</td></tr>
   <tr><td>ECS Fargate + EventBridge Scheduler</td><td>Batch jobs (deposits and withdrawals every 30 min, APX sync hourly), the DB-deploy task, and an outbox sweep for each service every 5 minutes.</td></tr>
@@ -150,6 +154,27 @@
 <p class="keep"><b>Safe to repeat:</b> Cash records the outcome of each command per order, so a re-sent command gets the same answer and never moves money twice. <b>Timeouts:</b> each step waits up to 2 minutes for a reply, and the sweep re-sends an overdue command up to 3 times. After that, an unanswered reservation is rejected and its hold released; an unanswered debit or credit is flagged <b>NeedsAttention</b>, and the back-office dashboard shows a count of these. The back-office Fund orders page shows each order's saga state and its full step timeline.</p>
 <p class="keep"><b>Reliability:</b> each event is saved in the same database transaction as the change that raised it (an outbox), then sent. A sweeper re-sends anything that didn't go out. Consumers record the ids of messages they've handled (an inbox), so a message delivered twice is applied only once. A message that keeps failing moves to a dead-letter queue after 5 attempts. Locally the same events travel over plain HTTP.</p>
 
+<h3>Sign-in MFA and SMS</h3>
+<table>
+  <tr><th style="width:22%">Flow</th><th>How it works</th></tr>
+  <tr><td>Registration</td><td>A mobile number is required (international format, e.g. +966…). Auth sends a 6-digit code, and the account is active only after the code is entered.</td></tr>
+  <tr><td>Sign-in</td><td>A correct password returns a code challenge, not a token. Auth sends the code by SMS, and <code>POST /login/verify</code> returns the token, which records that a one-time code was used. Rules:
+    <ul>
+      <li>codes are valid for 5 minutes and stored only as a keyed hash;</li>
+      <li>5 wrong codes lock the challenge;</li>
+      <li>a code can be re-sent at most 3 times, 60 seconds apart;</li>
+      <li>a code works only on its own tenant's URL.</li>
+    </ul></td></tr>
+  <tr><td>Order SMS</td><td>When an order's saga finishes, Orders publishes <code>OrderOutcome</code>. Notifications looks up the customer's mobile number and sends "confirmed", "rejected" or "could not be settled and was reversed", in the tenant's name and sender ID. A customer's own cancellation sends no SMS.</td></tr>
+  <tr><td>Gateway</td><td><code>ISmsGateway</code> has two implementations:
+    <ul>
+      <li><b>Simulated</b> (now): records each message instead of sending it.</li>
+      <li><code>HttpSmsGateway</code>: the placeholder for the real provider, with the integration steps written as TODOs.</li>
+    </ul>
+    A message that fails is retried by SQS and goes to the dead-letter queue after 5 attempts.</td></tr>
+  <tr><td>Test mode</td><td>With the simulated gateway, the stack parameter <code>SmsTestMode</code> returns codes in the API response and shows them in the back-office SMS log, so testers can sign in. It must be <b>off</b> wherever real SMS are sent.</td></tr>
+</table>
+
 <h2>5. Application</h2>
 <h3>Business flow (per tenant)</h3>
 <ol>
@@ -167,10 +192,11 @@
 <h3>Microservices</h3>
 <table>
   <tr><th style="width:16%">Service</th><th style="width:9%">Port</th><th>Main endpoints</th></tr>
-  <tr><td>Auth</td><td>5101</td><td>tenant, register, login, me; users (back office)</td></tr>
+  <tr><td>Auth</td><td>5101</td><td>tenant, register, login, login/verify, login/resend, me; users (back office)</td></tr>
   <tr><td>KYC</td><td>5102</td><td>me (get/submit); applications (list, get, approve, reject); customers; admin/stats</td></tr>
   <tr><td>Cash</td><td>5103</td><td>me; me/deposits; me/withdrawals; requests; admin/accounts, stats, jobs</td></tr>
   <tr><td>Fund orders</td><td>5104</td><td>funds; me (orders, place, cancel); me/portfolio; admin/orders, orders/{id}/saga, dashboard, jobs</td></tr>
+  <tr><td>Notifications</td><td>5105</td><td>messages (back office: the tenant's SMS log); consumes CustomerRegistered, CustomerPhoneVerified, SendOtpSms and OrderOutcome</td></tr>
 </table>
 <p>Back-office screens that need data from several services (dashboard, customers, batch jobs, portfolio) combine those services' calls in the portal; each service only returns its own data. Every service exposes <code>/api/{svc}/health</code>, which reports the release and the tenants.</p>
 <h3>Repository layout</h3>
@@ -234,6 +260,15 @@
       <li>after the retries run out, the order is rejected and its hold released</li>
       <li>when the debit fails, the holding is undone, the order marked Failed and the hold released; cash and holdings still reconcile</li>
     </ul></td></tr>
+  <tr><td>Local, MFA and SMS</td><td>All passed:
+    <ul>
+      <li>registration needs a mobile code; a password alone gives no token</li>
+      <li>a wrong code is refused (attempts left shown), resends are rate-limited, a code can't be reused, and 5 wrong codes lock the challenge</li>
+      <li>an ALC code is refused on the ARC URL</li>
+      <li>confirmed, rejected and failed order SMS are sent for both tenants; a cancellation sends none</li>
+      <li>codes and numbers are masked in the SMS log, and each tenant sees only its own SMS</li>
+      <li>in the browser, the back office shows the code step and the SMS log</li>
+    </ul></td></tr>
   <tr><td>Local, isolation</td><td>Each tenant sees only its own funds, customers, orders and job runs. A token or password from one tenant is refused on the other. Each SQL login reaches only its own database.</td></tr>
   <tr><td>Local, UI</td><td>The ARC back office shows ARC branding; its dashboard, customers and batch-job pages combine data from several services.</td></tr>
   <tr><td>AWS, live</td><td>All 6 portals serve their own tenant's configuration. Each tenant gets only its own funds, even when the browser sends the other tenant's header. Separate sign-ins work per tenant, and a cross-tenant token gets 403. The event round trip from KYC through SQS to Auth took 0.5–1.1 s.</td></tr>
@@ -242,6 +277,7 @@
 <h2>9. Open items and next steps</h2>
 <ul>
   <li><b>On AWS, still to test:</b> KYC approval, cash, orders and the batch jobs need a back-office sign-in (the admin secrets). Restoring a database snapshot is also untested.</li>
+  <li><b>SMS provider:</b> choose the provider, register the sender IDs (AlphaCap, AlRajhiCap) with CST, implement <code>HttpSmsGateway</code> and its delivery receipts, fill in <code>omsonaws/sms-gateway</code>, then set <code>Sms__Provider=Http</code> and <code>SmsTestMode=false</code>. Arabic SMS texts are also still to do.</li>
   <li><b>Clean-up:</b> drop the old <code>AlphaOms</code> database once rolling back to a release before the split is no longer needed.</li>
   <li><b>Enterprise move:</b> move the repo to the enterprise GitHub organisation, then update the OIDC trust and the <code>AWS_ROLE_ARN</code> variable.</li>
   <li><b>Hardening:</b>

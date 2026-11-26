@@ -257,6 +257,32 @@ public class OrderSagaOrchestrator(OrdersDbContext db, IEventPublisher events, I
     {
         Move(saga, state, detail);
         saga.CompletedAt = DateTime.UtcNow;
+        var outcome = state switch
+        {
+            OrderSagaState.Completed => "Confirmed",
+            OrderSagaState.Rejected => "Rejected",
+            OrderSagaState.Compensated => "Failed",
+            _ => null,   // Cancelled (customer's own action) and NeedsAttention (operations) send no SMS
+        };
+        if (outcome is not null) pendingOutcomes.Add((saga, outcome));
+    }
+
+    private readonly List<(OrderSaga Saga, string Outcome)> pendingOutcomes = [];
+
+    /// <summary>
+    /// Publishes OrderOutcome for sagas that finished in this unit of work (the customer gets an SMS). Called by the
+    /// handlers/job before saving, so the event commits with the saga change.
+    /// </summary>
+    public async Task PublishOutcomesAsync(CancellationToken ct = default)
+    {
+        foreach (var (saga, outcome) in pendingOutcomes)
+        {
+            var order = await Order(saga, ct);
+            events.Publish(new OrderOutcome(order.Id, order.OrderNumber, order.CustomerId, order.Side, order.Fund.Code, order.Fund.Name,
+                order.Units, order.Nav, order.Amount, outcome, order.StatusReason));
+            Step(saga, "Notified", $"Order {outcome.ToLowerInvariant()} SMS requested");
+        }
+        pendingOutcomes.Clear();
     }
 
     private void Step(OrderSaga saga, string step, string? detail) =>
@@ -300,7 +326,9 @@ public class OrderSagaTimeoutTask(IServiceProvider services, ILogger<OrderSagaTi
             var count = await scope.ServiceProvider.GetRequiredService<OrderSagaOrchestrator>().CheckTimeoutsAsync(ct);
             if (count > 0)
             {
+                await scope.ServiceProvider.GetRequiredService<OrderSagaOrchestrator>().PublishOutcomesAsync(ct);
                 await scope.ServiceProvider.GetRequiredService<OrdersDbContext>().SaveChangesAsync(ct);
+                await scope.ServiceProvider.GetRequiredService<IOutboxFlusher>().DispatchAsync(ct: ct);
                 log.LogWarning("{Count} overdue order saga(s) handled for {Tenant}", count, tenant.Code);
             }
         }

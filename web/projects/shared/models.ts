@@ -41,6 +41,40 @@ export interface User {
   customerId: number | null;
   customerNumber: string | null;
   kycStatus: KycStatus | null;
+  maskedPhone: string | null;
+  phoneVerified: boolean;
+}
+
+/** A one-time code sent by SMS (sign-in MFA or mobile verification). testCode is only set in simulated test mode. */
+export interface MfaChallenge {
+  challengeId: string;
+  purpose: 'Login' | 'PhoneVerification';
+  maskedPhone: string;
+  expiresAt: string;
+  resendAfterSeconds: number;
+  testCode: string | null;
+}
+
+/** Sign-in / registration result: a session, or a code challenge to complete first. */
+export interface LoginResult {
+  token: string | null;
+  expiresAt: string | null;
+  user: User | null;
+  mfa: MfaChallenge | null;
+}
+
+export interface SmsLogEntry {
+  id: string;
+  createdAt: string;
+  purpose: string;
+  to: string;
+  body: string;
+  status: string;
+  gateway: string;
+  providerMessageId: string | null;
+  error: string | null;
+  reference: string | null;
+  testCode: string | null;
 }
 
 export interface AuthResponse {
@@ -52,7 +86,7 @@ export interface AuthResponse {
 export interface Register {
   fullName: string;
   email: string;
-  phone: string | null;
+  phone: string;
   password: string;
 }
 

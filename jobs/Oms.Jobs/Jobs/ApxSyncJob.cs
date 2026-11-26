@@ -44,6 +44,7 @@ public class ApxSyncJob(OrdersDbContext db, OrderSagaOrchestrator saga, ILogger<
             {
                 var amount = Trading.Execute(o, holding, DateTime.UtcNow);
                 await saga.OnExecutedAsync(o, amount, ct);
+                await saga.PublishOutcomesAsync(ct);
                 await db.SaveChangesAsync(ct);   // order, holding, saga step and the cash command together
                 executed++;
                 logger.LogInformation("Executed {Order}: {Side} {Units} units of {Fund} @ {Nav}", o.OrderNumber, o.Side, o.Units, o.Fund.Code, o.Nav);

@@ -3,8 +3,8 @@ AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
   OMSOnAWS internal environment (multi-tenant SaaS: ALC - Alpha Capital, ARC - Al Rajhi Capital). Four package types:
   (1) three Angular portals on S3 + CloudFront, one set of CloudFront URLs per tenant (the URL fixes the tenant);
-  (2) four .NET Lambda microservices (auth, kyc, cash, orders) behind one API Gateway HTTP API, each with its own
-      database and an SQS consumer Lambda for integration events (transactional outbox);
+  (2) .NET Lambda microservices behind one API Gateway HTTP API: auth, kyc, cash, orders (each with its own SQL
+      database and an SQS consumer Lambda; transactional outbox) and notify (SMS; outside the VPC, DynamoDB);
   (3) ECS Fargate batch jobs on EventBridge schedules (ANB cash deposit, ANB withdrawals, APX sync);
   (4) the SQL Server database package (EF Core migrations for the four service databases) run as a one-off ECS task.
   All four service databases (OmsAuth, OmsKyc, OmsCash, OmsOrders) share one RDS SQL Server Express instance for now;
@@ -27,6 +27,13 @@ Parameters:
   DbInstanceClass:
     Type: String
     Default: db.t3.micro
+  SmsTestMode:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: >-
+      Internal test environments only. With the simulated SMS gateway, return sign-in codes in the API response and
+      show them in the back-office SMS log so testers can sign in. Must be 'false' wherever real SMS are sent.
   JobsScheduleState:
     Type: String
     Default: ENABLED
@@ -194,46 +201,67 @@ Resources:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub ${AWS::StackName}-auth-events-dlq
+      SqsManagedSseEnabled: true
       MessageRetentionPeriod: 1209600   # 14 days to inspect and redrive
   AuthEventsQueue:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub ${AWS::StackName}-auth-events
+      SqsManagedSseEnabled: true        # messages (e.g. sign-in codes) are encrypted at rest
       VisibilityTimeout: 360            # 6x the consumer Lambda timeout
       RedrivePolicy: { deadLetterTargetArn: !GetAtt AuthEventsDlq.Arn, maxReceiveCount: 5 }
   KycEventsDlq:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub ${AWS::StackName}-kyc-events-dlq
+      SqsManagedSseEnabled: true
       MessageRetentionPeriod: 1209600   # 14 days to inspect and redrive
   KycEventsQueue:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub ${AWS::StackName}-kyc-events
+      SqsManagedSseEnabled: true        # messages (e.g. sign-in codes) are encrypted at rest
       VisibilityTimeout: 360            # 6x the consumer Lambda timeout
       RedrivePolicy: { deadLetterTargetArn: !GetAtt KycEventsDlq.Arn, maxReceiveCount: 5 }
   CashEventsDlq:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub ${AWS::StackName}-cash-events-dlq
+      SqsManagedSseEnabled: true
       MessageRetentionPeriod: 1209600   # 14 days to inspect and redrive
   CashEventsQueue:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub ${AWS::StackName}-cash-events
+      SqsManagedSseEnabled: true        # messages (e.g. sign-in codes) are encrypted at rest
       VisibilityTimeout: 360            # 6x the consumer Lambda timeout
       RedrivePolicy: { deadLetterTargetArn: !GetAtt CashEventsDlq.Arn, maxReceiveCount: 5 }
   OrdersEventsDlq:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub ${AWS::StackName}-orders-events-dlq
+      SqsManagedSseEnabled: true
       MessageRetentionPeriod: 1209600   # 14 days to inspect and redrive
   OrdersEventsQueue:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub ${AWS::StackName}-orders-events
+      SqsManagedSseEnabled: true        # messages (e.g. sign-in codes) are encrypted at rest
       VisibilityTimeout: 360            # 6x the consumer Lambda timeout
       RedrivePolicy: { deadLetterTargetArn: !GetAtt OrdersEventsDlq.Arn, maxReceiveCount: 5 }
+  NotifyEventsDlq:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub ${AWS::StackName}-notify-events-dlq
+      SqsManagedSseEnabled: true
+      MessageRetentionPeriod: 1209600   # 14 days to inspect and redrive
+  NotifyEventsQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub ${AWS::StackName}-notify-events
+      SqsManagedSseEnabled: true        # messages (e.g. sign-in codes) are encrypted at rest
+      VisibilityTimeout: 360            # 6x the consumer Lambda timeout
+      RedrivePolicy: { deadLetterTargetArn: !GetAtt NotifyEventsDlq.Arn, maxReceiveCount: 5 }
 
   # =====================================================================================
   # (2) Lambda microservices behind one HTTP API, plus an events (SQS consumer) Lambda each
@@ -259,6 +287,7 @@ Resources:
                   - !GetAtt KycEventsQueue.Arn
                   - !GetAtt CashEventsQueue.Arn
                   - !GetAtt OrdersEventsQueue.Arn
+                  - !GetAtt NotifyEventsQueue.Arn
 
   ServicesApi:
     Type: AWS::ApiGatewayV2::Api
@@ -304,6 +333,8 @@ Resources:
           Messaging__Queues__kyc: !Ref KycEventsQueue
           Messaging__Queues__cash: !Ref CashEventsQueue
           Messaging__Queues__orders: !Ref OrdersEventsQueue
+          Messaging__Queues__notify: !Ref NotifyEventsQueue
+          Mfa__ExposeCodeInResponse: !Ref SmsTestMode   # test environments only (simulated SMS)
           # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
           ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
           Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
@@ -350,6 +381,8 @@ Resources:
           Messaging__Queues__kyc: !Ref KycEventsQueue
           Messaging__Queues__cash: !Ref CashEventsQueue
           Messaging__Queues__orders: !Ref OrdersEventsQueue
+          Messaging__Queues__notify: !Ref NotifyEventsQueue
+          Mfa__ExposeCodeInResponse: !Ref SmsTestMode   # test environments only (simulated SMS)
           # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
           ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
           Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
@@ -403,6 +436,7 @@ Resources:
           Messaging__Queues__kyc: !Ref KycEventsQueue
           Messaging__Queues__cash: !Ref CashEventsQueue
           Messaging__Queues__orders: !Ref OrdersEventsQueue
+          Messaging__Queues__notify: !Ref NotifyEventsQueue
           # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
           ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
           Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
@@ -449,6 +483,7 @@ Resources:
           Messaging__Queues__kyc: !Ref KycEventsQueue
           Messaging__Queues__cash: !Ref CashEventsQueue
           Messaging__Queues__orders: !Ref OrdersEventsQueue
+          Messaging__Queues__notify: !Ref NotifyEventsQueue
           # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
           ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
           Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
@@ -502,6 +537,7 @@ Resources:
           Messaging__Queues__kyc: !Ref KycEventsQueue
           Messaging__Queues__cash: !Ref CashEventsQueue
           Messaging__Queues__orders: !Ref OrdersEventsQueue
+          Messaging__Queues__notify: !Ref NotifyEventsQueue
           # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
           ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
           Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
@@ -548,6 +584,7 @@ Resources:
           Messaging__Queues__kyc: !Ref KycEventsQueue
           Messaging__Queues__cash: !Ref CashEventsQueue
           Messaging__Queues__orders: !Ref OrdersEventsQueue
+          Messaging__Queues__notify: !Ref NotifyEventsQueue
           # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
           ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
           Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
@@ -601,6 +638,7 @@ Resources:
           Messaging__Queues__kyc: !Ref KycEventsQueue
           Messaging__Queues__cash: !Ref CashEventsQueue
           Messaging__Queues__orders: !Ref OrdersEventsQueue
+          Messaging__Queues__notify: !Ref NotifyEventsQueue
           # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
           ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
           Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
@@ -647,6 +685,7 @@ Resources:
           Messaging__Queues__kyc: !Ref KycEventsQueue
           Messaging__Queues__cash: !Ref CashEventsQueue
           Messaging__Queues__orders: !Ref OrdersEventsQueue
+          Messaging__Queues__notify: !Ref NotifyEventsQueue
           # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
           ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
           Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
@@ -670,6 +709,129 @@ Resources:
         RoleArn: !GetAtt SchedulerRole.Arn
         Input: '{"Records":[]}'
         RetryPolicy: { MaximumRetryAttempts: 0 }
+
+  # =====================================================================================
+  # Notifications microservice (SMS): outside the VPC so it can reach an external SMS gateway; data in DynamoDB
+  # =====================================================================================
+  NotifyTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${AWS::StackName}-notify
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+        - { AttributeName: SK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+        - { AttributeName: SK, KeyType: RANGE }
+      TimeToLiveSpecification: { AttributeName: ExpiresAt, Enabled: true }
+      SSESpecification: { SSEEnabled: true }
+
+  # Placeholder: fill in the provider's base URL and API key when the real SMS gateway is integrated (Sms:Provider=Http).
+  SmsGatewaySecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub ${AWS::StackName}/sms-gateway
+      Description: External SMS gateway credentials (placeholder until a provider is chosen).
+      SecretString: '{"baseUrl":"https://sms-provider.example/api","apiKey":"REPLACE_ME"}'
+
+  NotifyRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - { Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: sts:AssumeRole }
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: notify
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:DeleteItem, dynamodb:Query]
+                Resource: !GetAtt NotifyTable.Arn
+              - Effect: Allow
+                Action: [sqs:ReceiveMessage, sqs:DeleteMessage, sqs:ChangeMessageVisibility, sqs:GetQueueAttributes]
+                Resource: !GetAtt NotifyEventsQueue.Arn
+
+  NotifyLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-notify', RetentionInDays: 14 }
+  NotifyFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: NotifyLogGroup
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-notify
+      Description: !Sub 'OMS Notifications service API (SMS log), release ${ReleaseId}'
+      Runtime: dotnet10
+      Handler: Oms.Notify.Api
+      MemorySize: 512
+      Timeout: 30
+      Role: !GetAtt NotifyRole.Arn
+      Code: { S3Bucket: !Ref ArtifactsBucket, S3Key: !Sub 'releases/${ReleaseId}/lambda/notify.zip' }
+      Environment:
+        Variables:
+          ASPNETCORE_ENVIRONMENT: Production
+          OMS_RELEASE: !Ref ReleaseId
+          Jwt__SigningKey: !Sub '{{resolve:secretsmanager:${JwtSecret}}}'
+          Messaging__Transport: Sqs
+          Notify__Store: DynamoDb
+          Notify__Table: !Ref NotifyTable
+          Sms__Provider: Simulated          # placeholder gateway; 'Http' = real provider adapter (not implemented yet)
+          Sms__ExposeSimulatedOtp: !Ref SmsTestMode
+          Sms__Http__BaseUrl: !Sub '{{resolve:secretsmanager:${SmsGatewaySecret}:SecretString:baseUrl}}'
+          Sms__Http__ApiKey: !Sub '{{resolve:secretsmanager:${SmsGatewaySecret}:SecretString:apiKey}}'
+  NotifyPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref NotifyFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ServicesApi}/*
+  NotifyIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties: { ApiId: !Ref ServicesApi, IntegrationType: AWS_PROXY, IntegrationUri: !GetAtt NotifyFunction.Arn, PayloadFormatVersion: '2.0' }
+  NotifyRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref ServicesApi, RouteKey: 'ANY /api/notify/{proxy+}', Target: !Sub 'integrations/${NotifyIntegration}' }
+
+  NotifyEventsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-notify-events', RetentionInDays: 14 }
+  NotifyEventsFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: NotifyEventsLogGroup
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-notify-events
+      Description: !Sub 'OMS Notifications service SMS sender (SQS consumer), release ${ReleaseId}'
+      Runtime: dotnet10
+      Handler: Oms.Notify.Api
+      MemorySize: 512
+      Timeout: 60
+      Role: !GetAtt NotifyRole.Arn
+      Code: { S3Bucket: !Ref ArtifactsBucket, S3Key: !Sub 'releases/${ReleaseId}/lambda/notify.zip' }
+      Environment:
+        Variables:
+          ASPNETCORE_ENVIRONMENT: Production
+          OMS_RELEASE: !Ref ReleaseId
+          OMS_LAMBDA_MODE: events
+          Jwt__SigningKey: !Sub '{{resolve:secretsmanager:${JwtSecret}}}'
+          Messaging__Transport: Sqs
+          Notify__Store: DynamoDb
+          Notify__Table: !Ref NotifyTable
+          Sms__Provider: Simulated          # placeholder gateway; 'Http' = real provider adapter (not implemented yet)
+          Sms__ExposeSimulatedOtp: !Ref SmsTestMode
+          Sms__Http__BaseUrl: !Sub '{{resolve:secretsmanager:${SmsGatewaySecret}:SecretString:baseUrl}}'
+          Sms__Http__ApiKey: !Sub '{{resolve:secretsmanager:${SmsGatewaySecret}:SecretString:apiKey}}'
+  NotifyEventsMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt NotifyEventsQueue.Arn
+      FunctionName: !Ref NotifyEventsFunction
+      BatchSize: 10
+      FunctionResponseTypes: [ReportBatchItemFailures]
 
   # =====================================================================================
   # (3) ECS batch jobs + (4) DB deploy task
@@ -721,6 +883,7 @@ Resources:
                   - !GetAtt KycEventsQueue.Arn
                   - !GetAtt CashEventsQueue.Arn
                   - !GetAtt OrdersEventsQueue.Arn
+                  - !GetAtt NotifyEventsQueue.Arn
 
   AnbCashDepositTask:
     Type: AWS::ECS::TaskDefinition
@@ -808,6 +971,7 @@ Resources:
             - { Name: Messaging__Queues__kyc, Value: !Ref KycEventsQueue }
             - { Name: Messaging__Queues__cash, Value: !Ref CashEventsQueue }
             - { Name: Messaging__Queues__orders, Value: !Ref OrdersEventsQueue }
+            - { Name: Messaging__Queues__notify, Value: !Ref NotifyEventsQueue }
             # pre-split releases (rollback)
             - { Name: ConnectionStrings__OmsDb, Value: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True' }
           Secrets:
@@ -835,6 +999,9 @@ Resources:
             - { Name: DOTNET_ENVIRONMENT, Value: Production }
             - { Name: OMS_RELEASE, Value: !Ref DbReleaseId }
             # Master login: creates the four service databases and their logins, then applies the migrations.
+            # Placeholder admin mobile numbers for sign-in codes (simulated SMS); change them for real SMS.
+            - { Name: Seed__ALC__AdminPhone, Value: '+966500000101' }
+            - { Name: Seed__ARC__AdminPhone, Value: '+966500000201' }
             - { Name: ConnectionStrings__Master, Value: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=master;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True' }
           Secrets:
             - { Name: Database__Passwords__Master, ValueFrom: !Sub '${DbSecret}:password::' }
@@ -1270,6 +1437,10 @@ Outputs:
     Value: !Ref CashEventsDlq
   OrdersEventsDlqUrl:
     Value: !Ref OrdersEventsDlq
+  NotifyEventsDlqUrl:
+    Value: !Ref NotifyEventsDlq
+  NotifyTableName:
+    Value: !Ref NotifyTable
   ApiUrl:
     Value: !GetAtt ServicesApi.ApiEndpoint
   ClusterName:

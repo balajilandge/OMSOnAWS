@@ -17,6 +17,7 @@ import { APP_CONFIG, AuthStore, ReleaseTag } from '@oms/shared';
           <a routerLink="/cash" routerLinkActive="active">Cash</a>
           <a routerLink="/funds" routerLinkActive="active">Funds</a>
           <a routerLink="/jobs" routerLinkActive="active">Batch jobs</a>
+          <a routerLink="/sms" routerLinkActive="active">SMS log</a>
         }
       </nav>
       @if (auth.user(); as u) {

@@ -63,20 +63,28 @@ public static class ServiceDefaultsExtensions
     private static bool HttpTransport(IConfiguration config) => !string.Equals(config["Messaging:Transport"], "Sqs", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Registers everything an OMS microservice needs: its own database (ConnectionStrings:{Service}), tenancy,
-    /// messaging (outbox + SQS/HTTP transport), JWT auth and Swagger. Runs on Lambda (HTTP API) or locally on Kestrel.
+    /// Registers everything an OMS microservice with its own SQL database needs: the database
+    /// (ConnectionStrings:{Service}), messaging (outbox + inbox + SQS/HTTP transport) and the common web defaults.
     /// </summary>
     public static WebApplicationBuilder AddOmsServiceDefaults<TContext>(this WebApplicationBuilder builder, string service)
         where TContext : OmsDbContextBase
     {
+        var connectionString = OmsDatabase.ConnectionString(builder.Configuration, char.ToUpperInvariant(service[0]) + service[1..]);
+        builder.Services.AddDbContext<TContext>(o => o.UseSqlServer(connectionString, sql => sql.EnableRetryOnFailure(3)));
+        builder.Services.AddOmsMessaging<TContext>(builder.Configuration);
+        return builder.AddOmsServiceDefaults(service);
+    }
+
+    /// <summary>
+    /// Common web defaults: Lambda (HTTP API) or Kestrel hosting, tenancy, JWT auth, ProblemDetails, Swagger and the
+    /// local periodic-task runner. A service without a SQL database (Notifications) registers its own IEventProcessor.
+    /// </summary>
+    public static WebApplicationBuilder AddOmsServiceDefaults(this WebApplicationBuilder builder, string service)
+    {
         var config = builder.Configuration;
         builder.Services.AddAWSLambdaHosting(LambdaEventSource.HttpApi);
-
-        var connectionString = OmsDatabase.ConnectionString(config, char.ToUpperInvariant(service[0]) + service[1..]);
         builder.Services.AddOmsTenancy();
-        builder.Services.AddDbContext<TContext>(o => o.UseSqlServer(connectionString, sql => sql.EnableRetryOnFailure(3)));
-        builder.Services.AddOmsMessaging<TContext>(config);
-        if (!OnLambda) builder.Services.AddHostedService<OutboxSweeper<TContext>>();
+        if (!OnLambda) builder.Services.AddHostedService<PeriodicTaskRunner>();
 
         builder.Services.AddControllers()
             .AddJsonOptions(o => o.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
@@ -124,7 +132,10 @@ public static class ServiceDefaultsExtensions
     }
 
     /// <summary>Error handling, tenant resolution, auth and endpoints. Every service lives under /api/{service}/.</summary>
-    public static WebApplication UseOmsServiceDefaults<TContext>(this WebApplication app, string service) where TContext : OmsDbContextBase
+    public static WebApplication UseOmsServiceDefaults<TContext>(this WebApplication app, string service) where TContext : OmsDbContextBase =>
+        app.UseOmsServiceDefaults(service);
+
+    public static WebApplication UseOmsServiceDefaults(this WebApplication app, string service)
     {
         app.UseExceptionHandler(errorApp => errorApp.Run(async ctx =>
         {
@@ -161,7 +172,7 @@ public static class ServiceDefaultsExtensions
         }
 
         app.UseAuthentication();
-        app.Use(TenantMiddleware<TContext>);
+        app.Use(TenantMiddleware);
         app.UseAuthorization();
         app.MapControllers();
 
@@ -173,9 +184,9 @@ public static class ServiceDefaultsExtensions
         // Local development: other services POST events here (on AWS they arrive through this service's SQS queue).
         if (HttpTransport(app.Configuration))
         {
-            app.MapPost($"/api/{service}/internal/events", async (EventEnvelope[] batch, EventConsumer<TContext> consumer, CancellationToken ct) =>
+            app.MapPost($"/api/{service}/internal/events", async (EventEnvelope[] batch, IEventProcessor processor, CancellationToken ct) =>
             {
-                foreach (var e in batch) await consumer.ProcessAsync(e, ct);
+                foreach (var e in batch) await processor.ProcessAsync(e, ct);
                 return Results.Ok();
             }).ExcludeFromDescription();
         }
@@ -187,7 +198,7 @@ public static class ServiceDefaultsExtensions
     /// CloudFront distribution). A token used on another tenant's URL is refused. After the request, any events the
     /// request raised are sent (the outbox sweeper retries failures).
     /// </summary>
-    private static async Task TenantMiddleware<TContext>(HttpContext ctx, RequestDelegate next) where TContext : OmsDbContextBase
+    private static async Task TenantMiddleware(HttpContext ctx, RequestDelegate next)
     {
         var path = ctx.Request.Path.Value ?? "";
         var exempt = path.EndsWith("/health", StringComparison.OrdinalIgnoreCase) || path.Contains("/swagger", StringComparison.OrdinalIgnoreCase)
@@ -213,9 +224,9 @@ public static class ServiceDefaultsExtensions
 
         await next(ctx);
 
-        if (ctx.RequestServices.GetRequiredService<IEventPublisher>().HasPending)
+        if (ctx.RequestServices.GetService<IEventPublisher>() is { HasPending: true })
         {
-            try { await ctx.RequestServices.GetRequiredService<OutboxDispatcher<TContext>>().DispatchAsync(ct: ctx.RequestAborted); }
+            try { await ctx.RequestServices.GetRequiredService<IOutboxFlusher>().DispatchAsync(ct: ctx.RequestAborted); }
             catch (Exception ex)
             {
                 ctx.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Oms.Outbox")
@@ -234,27 +245,27 @@ public static class ServiceDefaultsExtensions
     /// Starts the service. The same Lambda package runs in two modes: the HTTP API (default) or, with
     /// OMS_LAMBDA_MODE=events, the SQS consumer for this service's queue. An empty batch (from the schedule) sweeps the outbox.
     /// </summary>
-    public static async Task RunOmsAsync<TContext>(this WebApplication app) where TContext : OmsDbContextBase
+    public static Task RunOmsAsync<TContext>(this WebApplication app) where TContext : OmsDbContextBase => app.RunOmsAsync();
+
+    public static async Task RunOmsAsync(this WebApplication app)
     {
         if (string.Equals(Environment.GetEnvironmentVariable("OMS_LAMBDA_MODE"), "events", StringComparison.OrdinalIgnoreCase))
         {
             var services = app.Services;
             var log = services.GetRequiredService<ILoggerFactory>().CreateLogger("Oms.Events");
-            var consumer = services.GetRequiredService<EventConsumer<TContext>>();
+            var consumer = services.GetRequiredService<IEventProcessor>();
 
             async Task<SQSBatchResponse> Handle(SQSEvent evt, ILambdaContext context)
             {
                 var failures = new List<SQSBatchResponse.BatchItemFailure>();
                 if (evt.Records is not { Count: > 0 })
                 {
+                    // Scheduled sweep: outbox re-send, saga timeouts and any other periodic work of this service.
                     foreach (var task in services.GetServices<IPeriodicTask>())
                     {
                         try { await task.RunAsync(CancellationToken.None); }
                         catch (Exception ex) { log.LogError(ex, "Periodic task {Task} failed", task.GetType().Name); }
                     }
-                    await using var scope = services.CreateAsyncScope();
-                    var sent = await scope.ServiceProvider.GetRequiredService<OutboxDispatcher<TContext>>().DispatchAsync(500);
-                    log.LogInformation("Outbox sweep sent {Count} event(s)", sent);
                     return new SQSBatchResponse(failures);
                 }
                 foreach (var record in evt.Records)
