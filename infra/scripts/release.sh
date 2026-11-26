@@ -50,8 +50,13 @@ cmd_deploy_stack() {
   # older release while the DB package is staged, and on rollback, so give the older release the newer package.
   for z in auth kyc cash orders notify; do
     if ! aws s3api head-object --bucket "$ARTIFACTS_BUCKET" --key "releases/$release/lambda/$z.zip" >/dev/null 2>&1; then
-      aws s3 cp "s3://$ARTIFACTS_BUCKET/releases/$db_release/lambda/$z.zip" "s3://$ARTIFACTS_BUCKET/releases/$release/lambda/$z.zip" --quiet \
-        && log "Release $release has no $z package; using the one from $db_release"
+      # --copy-props none: a plain copy (copying tags would need extra S3 permissions the deploy role does not have).
+      if ! aws s3 cp "s3://$ARTIFACTS_BUCKET/releases/$db_release/lambda/$z.zip" "s3://$ARTIFACTS_BUCKET/releases/$release/lambda/$z.zip" \
+          --copy-props none --only-show-errors; then
+        echo "::error::Release $release has no $z package and it could not be copied from $db_release"
+        return 1
+      fi
+      log "Release $release has no $z package; using the one from $db_release"
     fi
   done
   # One-time cleanup: the single-portal version used this bucket; empty it so CloudFormation can delete it.
@@ -68,8 +73,11 @@ cmd_deploy_stack() {
       --parameter-overrides \
         VpcId="$VPC_ID" SubnetIds="$SUBNET_IDS" ArtifactsBucket="$ARTIFACTS_BUCKET" \
         ReleaseId="$release" DbReleaseId="$db_release"; then
-    aws cloudformation describe-stack-events --stack-name "$STACK_NAME" --max-items 40 \
-      --query "StackEvents[?contains(ResourceStatus,'FAILED')].[LogicalResourceId,ResourceStatusReason]" --output text || true
+    # The first failures explain the rollback (later ones are just "cancelled" by it).
+    echo "---- stack failures ----"
+    aws cloudformation describe-stack-events --stack-name "$STACK_NAME" --max-items 300 --output text \
+      --query "StackEvents[?contains(ResourceStatus,'FAILED') && ResourceStatusReason!='Resource update cancelled'].[Timestamp,LogicalResourceId,ResourceStatus,ResourceStatusReason]" \
+      | tail -n 15 || true
     return 1
   fi
 }
