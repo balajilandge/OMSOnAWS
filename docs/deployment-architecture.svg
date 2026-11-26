@@ -1,0 +1,243 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 1120" width="1800" height="1120">
+  <style>
+    text { font-family: "Segoe UI", Arial, sans-serif; fill: #1d2433; }
+    .t { font-size: 15px; font-weight: 600; }
+    .s { font-size: 12.5px; fill: #4b5563; }
+    .h { font-size: 18px; font-weight: 700; }
+    .reg { font-size: 13px; font-weight: 700; fill: #374151; letter-spacing: .5px; }
+    .num { font-size: 13px; font-weight: 700; fill: #fff; }
+    .w { fill: #fff; }
+  </style>
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4b5563"/></marker>
+    <marker id="arg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#15803d"/></marker>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#b91c1c"/></marker>
+  </defs>
+  <rect width="1800" height="1120" fill="#ffffff"/>
+
+  <!-- title -->
+  <text x="30" y="46" style="font-size:26px;font-weight:700">OMS on AWS: deployment architecture and release strategy</text>
+  <text x="30" y="72" class="s" style="font-size:14px">Internal environment · AWS us-east-1 · private GitHub repo · 4 package types (Angular portals, Lambda microservices, ECS batch jobs, SQL Server DB package)</text>
+
+  <!-- ================= A. Source and build ================= -->
+  <rect x="20" y="95" width="500" height="680" rx="14" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="40" y="122" class="reg">A · SOURCE AND BUILD</text>
+
+  <rect x="45" y="138" width="450" height="58" rx="9" fill="#f3f4f6" stroke="#374151"/>
+  <text x="65" y="163" class="t">GitHub · private repository</text>
+  <text x="65" y="183" class="s">push to main (or manual run with a release id)</text>
+  <line x1="270" y1="196" x2="270" y2="222" stroke="#4b5563" stroke-width="1.6" marker-end="url(#ar)"/>
+
+  <rect x="45" y="224" width="450" height="168" rx="9" fill="#f3f4f6" stroke="#374151"/>
+  <text x="65" y="250" class="t">GitHub Actions · "Deploy to AWS" · build job</text>
+  <text x="65" y="276" class="s">• 4 Lambda packages (.NET 10): auth, kyc, cash, orders</text>
+  <text x="65" y="298" class="s">• 3 Angular builds: onboarding, customer, back office</text>
+  <text x="65" y="320" class="s">• 2 container images: jobs, db-deploy</text>
+  <text x="65" y="342" class="s">• Idempotent SQL script + migration list (for review)</text>
+  <text x="65" y="364" class="s">• manifest.json written last = release complete</text>
+  <line x1="270" y1="392" x2="270" y2="414" stroke="#4b5563" stroke-width="1.6" marker-end="url(#ar)"/>
+
+  <rect x="45" y="416" width="450" height="62" rx="9" fill="#fdecec" stroke="#b91c1c"/>
+  <text x="65" y="442" class="t">IAM OIDC role · GitHubActions-OMSOnAWS</text>
+  <text x="65" y="462" class="s">short-lived credentials, trusted for main only · no stored AWS keys</text>
+  <line x1="160" y1="478" x2="160" y2="502" stroke="#4b5563" stroke-width="1.6" marker-end="url(#ar)"/>
+  <line x1="390" y1="478" x2="390" y2="502" stroke="#4b5563" stroke-width="1.6" marker-end="url(#ar)"/>
+
+  <rect x="45" y="504" width="220" height="128" rx="9" fill="#e8f5e9" stroke="#15803d"/>
+  <text x="62" y="530" class="t">S3 artifacts bucket</text>
+  <text x="62" y="552" class="s">releases/&lt;release-id&gt;/</text>
+  <text x="62" y="572" class="s">lambda/ · web/ · db/</text>
+  <text x="62" y="592" class="s">manifest.json</text>
+  <text x="62" y="614" class="s">kept 180 days</text>
+
+  <rect x="275" y="504" width="220" height="128" rx="9" fill="#fff4e5" stroke="#c2410c"/>
+  <text x="292" y="530" class="t">Amazon ECR</text>
+  <text x="292" y="552" class="s">omsonaws/jobs:&lt;id&gt;</text>
+  <text x="292" y="572" class="s">omsonaws/db-deploy:&lt;id&gt;</text>
+  <text x="292" y="592" class="s">immutable tags</text>
+  <text x="292" y="614" class="s">last 30 images kept</text>
+
+  <rect x="45" y="648" width="450" height="110" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-dasharray="5 4"/>
+  <text x="65" y="674" class="t">Versioning</text>
+  <text x="65" y="696" class="s">Release id = first 12 characters of the commit SHA</text>
+  <text x="65" y="716" class="s">Build once, deploy the same artifacts everywhere;</text>
+  <text x="65" y="736" class="s">a rollback redeploys stored artifacts, never rebuilds.</text>
+
+  <!-- ================= B. Deploy pipeline ================= -->
+  <rect x="545" y="95" width="370" height="680" rx="14" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="565" y="122" class="reg">B · DEPLOY JOB (ORDERED STEPS)</text>
+  <line x1="495" y1="300" x2="555" y2="170" stroke="#4b5563" stroke-width="1.6" marker-end="url(#ar)"/>
+  <line x1="495" y1="568" x2="555" y2="568" stroke="#4b5563" stroke-width="1.6" marker-end="url(#ar)"/>
+
+  <g>
+    <rect x="560" y="138" width="340" height="62" rx="9" fill="#fce7f3" stroke="#be185d"/>
+    <circle cx="584" cy="169" r="13" fill="#be185d"/><text x="584" y="174" class="num" text-anchor="middle">1</text>
+    <text x="606" y="164" class="t">Plan</text><text x="606" y="184" class="s">release exists? record current app + DB release</text>
+
+    <rect x="560" y="214" width="340" height="62" rx="9" fill="#e0ecff" stroke="#1d4ed8"/>
+    <circle cx="584" cy="245" r="13" fill="#1d4ed8"/><text x="584" y="250" class="num" text-anchor="middle">2</text>
+    <text x="606" y="240" class="t">Snapshot RDS</text><text x="606" y="260" class="s">manual pre-deploy snapshot (newest 3 kept)</text>
+
+    <rect x="560" y="290" width="340" height="62" rx="9" fill="#fce7f3" stroke="#be185d"/>
+    <circle cx="584" cy="321" r="13" fill="#be185d"/><text x="584" y="326" class="num" text-anchor="middle">3</text>
+    <text x="606" y="316" class="t">Stage DB package</text><text x="606" y="336" class="s">CloudFormation: new DB release, apps unchanged</text>
+
+    <rect x="560" y="366" width="340" height="62" rx="9" fill="#fff4e5" stroke="#c2410c"/>
+    <circle cx="584" cy="397" r="13" fill="#c2410c"/><text x="584" y="402" class="num" text-anchor="middle">4</text>
+    <text x="606" y="392" class="t">Run db-deploy ECS task</text><text x="606" y="412" class="s">EF Core migrations + reference data</text>
+
+    <rect x="560" y="442" width="340" height="62" rx="9" fill="#fce7f3" stroke="#be185d"/>
+    <circle cx="584" cy="473" r="13" fill="#be185d"/><text x="584" y="478" class="num" text-anchor="middle">5</text>
+    <text x="606" y="468" class="t">Switch Lambdas + batch jobs</text><text x="606" y="488" class="s">CloudFormation ReleaseId → new zips / image tag</text>
+
+    <rect x="560" y="518" width="340" height="62" rx="9" fill="#ede9fe" stroke="#6d28d9"/>
+    <circle cx="584" cy="549" r="13" fill="#6d28d9"/><text x="584" y="554" class="num" text-anchor="middle">6</text>
+    <text x="606" y="544" class="t">Publish 3 portals</text><text x="606" y="564" class="s">S3 sync + config.json + CloudFront invalidation</text>
+
+    <rect x="560" y="594" width="340" height="62" rx="9" fill="#f3f4f6" stroke="#374151"/>
+    <circle cx="584" cy="625" r="13" fill="#374151"/><text x="584" y="630" class="num" text-anchor="middle">7</text>
+    <text x="606" y="620" class="t">Smoke test (10 attempts)</text><text x="606" y="640" class="s">portals + 4 health checks on release id + DB query</text>
+  </g>
+  <line x1="660" y1="656" x2="660" y2="690" stroke="#15803d" stroke-width="2" marker-end="url(#arg)"/>
+  <line x1="800" y1="656" x2="800" y2="690" stroke="#b91c1c" stroke-width="2" marker-end="url(#arr)"/>
+  <rect x="560" y="692" width="200" height="66" rx="9" fill="#e8f5e9" stroke="#15803d"/>
+  <text x="660" y="720" class="t" text-anchor="middle" style="fill:#15803d">Pass → release live</text>
+  <text x="660" y="740" class="s" text-anchor="middle">summary + portal URLs</text>
+  <rect x="770" y="692" width="130" height="66" rx="9" fill="#fdecec" stroke="#b91c1c"/>
+  <text x="835" y="720" class="t" text-anchor="middle" style="fill:#b91c1c">Fail →</text>
+  <text x="835" y="740" class="s" text-anchor="middle">auto rollback</text>
+
+  <!-- ================= C. AWS runtime ================= -->
+  <rect x="940" y="95" width="840" height="680" rx="14" fill="#fbfcfe" stroke="#94a3b8"/>
+  <text x="960" y="122" class="reg">C · AWS RUNTIME · CloudFormation stack "omsonaws"</text>
+  <text x="1360" y="146" class="s" text-anchor="middle">Customers and back-office staff (HTTPS)</text>
+
+  <g>
+    <rect x="960" y="158" width="255" height="74" rx="9" fill="#ede9fe" stroke="#6d28d9"/>
+    <text x="978" y="184" class="t">Customer Onboarding</text><text x="978" y="204" class="s">CloudFront + S3 (OAC) · public KYC</text>
+    <text x="978" y="222" class="s">SPA rewrite function</text>
+    <rect x="1232" y="158" width="255" height="74" rx="9" fill="#ede9fe" stroke="#6d28d9"/>
+    <text x="1250" y="184" class="t">Customer OMS</text><text x="1250" y="204" class="s">CloudFront + S3 (OAC) · public</text>
+    <text x="1250" y="222" class="s">SPA rewrite function</text>
+    <rect x="1504" y="158" width="255" height="74" rx="9" fill="#ede9fe" stroke="#6d28d9"/>
+    <text x="1522" y="184" class="t">OMS Back office</text><text x="1522" y="204" class="s">CloudFront + S3 (OAC) · staff</text>
+    <text x="1522" y="222" class="s">SPA rewrite function</text>
+  </g>
+  <circle cx="1200" cy="166" r="11" fill="#6d28d9"/><text x="1200" y="171" class="num" text-anchor="middle" style="font-size:11px">6</text>
+  <circle cx="1472" cy="166" r="11" fill="#6d28d9"/><text x="1472" y="171" class="num" text-anchor="middle" style="font-size:11px">6</text>
+  <circle cx="1744" cy="166" r="11" fill="#6d28d9"/><text x="1744" y="171" class="num" text-anchor="middle" style="font-size:11px">6</text>
+
+  <line x1="1087" y1="232" x2="1300" y2="266" stroke="#4b5563" stroke-width="1.5" marker-end="url(#ar)"/>
+  <line x1="1360" y1="232" x2="1360" y2="266" stroke="#4b5563" stroke-width="1.5" marker-end="url(#ar)"/>
+  <line x1="1631" y1="232" x2="1420" y2="266" stroke="#4b5563" stroke-width="1.5" marker-end="url(#ar)"/>
+  <text x="1560" y="258" class="s">/api/* (same origin)</text>
+
+  <rect x="1180" y="268" width="360" height="58" rx="9" fill="#ede9fe" stroke="#6d28d9"/>
+  <text x="1360" y="293" class="t" text-anchor="middle">API Gateway · HTTP API</text>
+  <text x="1360" y="313" class="s" text-anchor="middle">ANY /api/{service}/{proxy+} · Swagger at /api/{service}/swagger</text>
+
+  <rect x="955" y="345" width="810" height="300" rx="12" fill="none" stroke="#94a3b8" stroke-dasharray="7 5"/>
+  <text x="972" y="635" class="s">Default VPC · security groups · no NAT gateway</text>
+
+  <g>
+    <rect x="975" y="366" width="180" height="70" rx="9" fill="#fff4e5" stroke="#c2410c"/>
+    <text x="1065" y="394" class="t" text-anchor="middle">Auth</text><text x="1065" y="414" class="s" text-anchor="middle">Lambda · dotnet10</text>
+    <rect x="1168" y="366" width="180" height="70" rx="9" fill="#fff4e5" stroke="#c2410c"/>
+    <text x="1258" y="394" class="t" text-anchor="middle">KYC</text><text x="1258" y="414" class="s" text-anchor="middle">Lambda · dotnet10</text>
+    <rect x="1361" y="366" width="180" height="70" rx="9" fill="#fff4e5" stroke="#c2410c"/>
+    <text x="1451" y="394" class="t" text-anchor="middle">Cash Management</text><text x="1451" y="414" class="s" text-anchor="middle">Lambda · dotnet10</text>
+    <rect x="1554" y="366" width="190" height="70" rx="9" fill="#fff4e5" stroke="#c2410c"/>
+    <text x="1649" y="394" class="t" text-anchor="middle">Fund Orders</text><text x="1649" y="414" class="s" text-anchor="middle">Lambda · dotnet10</text>
+  </g>
+  <circle cx="1145" cy="374" r="11" fill="#be185d"/><text x="1145" y="379" class="num" text-anchor="middle" style="font-size:11px">5</text>
+  <circle cx="1338" cy="374" r="11" fill="#be185d"/><text x="1338" y="379" class="num" text-anchor="middle" style="font-size:11px">5</text>
+  <circle cx="1531" cy="374" r="11" fill="#be185d"/><text x="1531" y="379" class="num" text-anchor="middle" style="font-size:11px">5</text>
+  <circle cx="1734" cy="374" r="11" fill="#be185d"/><text x="1734" y="379" class="num" text-anchor="middle" style="font-size:11px">5</text>
+  <line x1="1360" y1="326" x2="1065" y2="364" stroke="#4b5563" stroke-width="1.4" marker-end="url(#ar)"/>
+  <line x1="1360" y1="326" x2="1258" y2="364" stroke="#4b5563" stroke-width="1.4" marker-end="url(#ar)"/>
+  <line x1="1360" y1="326" x2="1451" y2="364" stroke="#4b5563" stroke-width="1.4" marker-end="url(#ar)"/>
+  <line x1="1360" y1="326" x2="1649" y2="364" stroke="#4b5563" stroke-width="1.4" marker-end="url(#ar)"/>
+
+  <rect x="975" y="500" width="380" height="96" rx="9" fill="#e0ecff" stroke="#1d4ed8"/>
+  <text x="995" y="528" class="t">Amazon RDS · SQL Server Express</text>
+  <text x="995" y="550" class="s">db.t3.micro · private · single database "AlphaOms"</text>
+  <text x="995" y="572" class="s">deletion policy: snapshot</text>
+  <circle cx="1340" cy="508" r="11" fill="#1d4ed8"/><text x="1340" y="513" class="num" text-anchor="middle" style="font-size:11px">2</text>
+  <line x1="1065" y1="436" x2="1080" y2="498" stroke="#1d4ed8" stroke-width="1.4" marker-end="url(#ar)"/>
+  <line x1="1258" y1="436" x2="1190" y2="498" stroke="#1d4ed8" stroke-width="1.4" marker-end="url(#ar)"/>
+  <line x1="1451" y1="436" x2="1290" y2="498" stroke="#1d4ed8" stroke-width="1.4" marker-end="url(#ar)"/>
+  <path d="M1649,436 V456 H1325 V498" fill="none" stroke="#1d4ed8" stroke-width="1.4" marker-end="url(#ar)"/>
+
+  <rect x="1400" y="470" width="344" height="140" rx="9" fill="#fff4e5" stroke="#c2410c"/>
+  <text x="1418" y="496" class="t">Amazon ECS · Fargate tasks</text>
+  <text x="1418" y="518" class="s">• ANB Cash Deposit job</text>
+  <text x="1418" y="538" class="s">• ANB Withdrawals job</text>
+  <text x="1418" y="558" class="s">• APX Sync job</text>
+  <text x="1418" y="578" class="s">• db-deploy (migrations, run by pipeline)</text>
+  <text x="1418" y="598" class="s">image: ECR :&lt;release-id&gt;</text>
+  <circle cx="1706" cy="478" r="11" fill="#c2410c"/><text x="1706" y="483" class="num" text-anchor="middle" style="font-size:11px">4</text>
+  <circle cx="1731" cy="478" r="11" fill="#be185d"/><text x="1731" y="483" class="num" text-anchor="middle" style="font-size:11px">5</text>
+  <line x1="1400" y1="560" x2="1357" y2="560" stroke="#1d4ed8" stroke-width="1.4" marker-end="url(#ar)"/>
+
+  <rect x="960" y="668" width="250" height="88" rx="9" fill="#fce7f3" stroke="#be185d"/>
+  <text x="978" y="694" class="t">EventBridge Scheduler</text>
+  <text x="978" y="716" class="s">deposits + withdrawals: 30 min</text>
+  <text x="978" y="736" class="s">APX sync: hourly</text>
+  <line x1="1170" y1="668" x2="1460" y2="612" stroke="#4b5563" stroke-width="1.4" marker-end="url(#ar)"/>
+
+  <rect x="1232" y="668" width="250" height="88" rx="9" fill="#fdecec" stroke="#b91c1c"/>
+  <text x="1250" y="694" class="t">Secrets Manager</text>
+  <text x="1250" y="716" class="s">DB password · JWT signing key</text>
+  <text x="1250" y="736" class="s">back-office admin login</text>
+
+  <rect x="1504" y="668" width="255" height="88" rx="9" fill="#fce7f3" stroke="#be185d"/>
+  <text x="1522" y="694" class="t">CloudWatch Logs</text>
+  <text x="1522" y="716" class="s">Lambda + ECS logs · 14 days</text>
+  <text x="1522" y="736" class="s">IAM: CloudFormation exec role</text>
+
+  <!-- ================= D. Rollback strategy ================= -->
+  <rect x="20" y="795" width="1760" height="300" rx="14" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="40" y="824" class="reg">D · ROLLBACK STRATEGY</text>
+
+  <rect x="40" y="840" width="420" height="235" rx="10" fill="#fdecec" stroke="#b91c1c"/>
+  <text x="60" y="870" class="h" style="fill:#b91c1c">Automatic rollback</text>
+  <text x="60" y="898" class="s">Smoke test fails after a deploy →</text>
+  <text x="60" y="918" class="s">the previous release of Lambdas, batch jobs</text>
+  <text x="60" y="938" class="s">and portals is redeployed and smoke-tested again.</text>
+  <text x="60" y="970" class="s">Database stays migrated (see card 3).</text>
+  <text x="60" y="1002" class="t" style="font-size:13px">Drill result</text>
+  <text x="60" y="1024" class="s">Simulated failure → back on previous release</text>
+  <text x="60" y="1044" class="s">automatically in 2 m 49 s.</text>
+
+  <rect x="480" y="840" width="420" height="235" rx="10" fill="#fff4e5" stroke="#c2410c"/>
+  <text x="500" y="870" class="h" style="fill:#c2410c">Manual rollback / roll forward</text>
+  <text x="500" y="898" class="s">Run "Deploy to AWS" with release = &lt;earlier id&gt;.</text>
+  <text x="500" y="918" class="s">Build and DB steps are skipped; stored artifacts</text>
+  <text x="500" y="938" class="s">are redeployed (steps 5–7).</text>
+  <text x="500" y="970" class="s">Works for any release still in S3 / ECR.</text>
+  <text x="500" y="1002" class="t" style="font-size:13px">Drill result</text>
+  <text x="500" y="1024" class="s">Rollback 1 m 47 s · roll forward 1 m 29 s</text>
+  <text x="500" y="1044" class="s">(full new release ≈ 10–11 min).</text>
+
+  <rect x="920" y="840" width="420" height="235" rx="10" fill="#e0ecff" stroke="#1d4ed8"/>
+  <text x="940" y="870" class="h" style="fill:#1d4ed8">Database</text>
+  <text x="940" y="898" class="s">Forward-only migrations, expand/contract style:</text>
+  <text x="940" y="918" class="s">the previous app release keeps working on the</text>
+  <text x="940" y="938" class="s">newer schema, so app rollback needs no DB change.</text>
+  <text x="940" y="970" class="s">If data must go back: restore the pre-deploy</text>
+  <text x="940" y="990" class="s">RDS snapshot taken in step 2 (newest 3 kept).</text>
+  <text x="940" y="1024" class="s">Idempotent SQL script is stored per release</text>
+  <text x="940" y="1044" class="s">for DBA review.</text>
+
+  <rect x="1360" y="840" width="400" height="235" rx="10" fill="#e8f5e9" stroke="#15803d"/>
+  <text x="1380" y="870" class="h" style="fill:#15803d">Safeguards</text>
+  <text x="1380" y="898" class="s">• Immutable artifacts (S3 180 d, ECR tags)</text>
+  <text x="1380" y="922" class="s">• One deploy at a time (concurrency group)</text>
+  <text x="1380" y="946" class="s">• DB migrates before apps switch</text>
+  <text x="1380" y="970" class="s">• Release id visible in every portal and</text>
+  <text x="1380" y="990" class="s">   /api/{service}/health response</text>
+  <text x="1380" y="1014" class="s">• OIDC + least-privilege deploy policy</text>
+  <text x="1380" y="1038" class="s">• Secrets never leave AWS</text>
+
+  <text x="1770" y="1112" class="s" text-anchor="end" style="font-size:11.5px">Numbered badges in C show which pipeline step updates each component · live release b5353738809c (.NET 10) · Nov 2026</text>
+</svg>
