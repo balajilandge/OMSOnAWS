@@ -1,0 +1,241 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OMS on AWS – Use Cases and Deployed Components</title>
+<style>
+  @page { size: A4; margin: 14mm 13mm 15mm 13mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1d2433; font-size: 9.8pt; line-height: 1.42; margin: 0; background: #fff; }
+  h1 { font-size: 23pt; margin: 0 0 4px; }
+  h2 { font-size: 13.5pt; margin: 18px 0 8px; padding-bottom: 4px; border-bottom: 2px solid #0f766e; break-after: avoid; }
+  h3 { font-size: 10.8pt; margin: 12px 0 6px; break-after: avoid; }
+  p { margin: 0 0 7px; }
+  ul, ol { margin: 0 0 7px; padding-left: 18px; } li { margin-bottom: 2px; }
+  code { font-family: Consolas, monospace; font-size: 8.5pt; background: #f1f3f6; padding: 0 3px; border-radius: 3px; }
+  table { width: 100%; border-collapse: collapse; margin: 5px 0 11px; font-size: 8.8pt; }
+  th, td { border: 1px solid #d9dee7; padding: 4px 6px; text-align: left; vertical-align: top; }
+  th { background: #f1f3f6; font-weight: 600; }
+  tr { break-inside: avoid; }
+  .cover { border-left: 6px solid #0f766e; padding: 6px 0 6px 16px; margin-bottom: 14px; }
+  .sub { color: #5b6475; font-size: 11pt; }
+  .meta { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0 4px; }
+  .meta div { background: #f1f3f6; border-radius: 6px; padding: 6px 9px; font-size: 8.4pt; color: #5b6475; }
+  .meta b { display: block; font-size: 10.2pt; color: #1d2433; }
+  .figure { border: 1px solid #d9dee7; border-radius: 8px; padding: 8px; margin: 6px 0; break-inside: avoid; }
+  .caption { color: #5b6475; font-size: 8.4pt; margin-top: 4px; }
+  .uc { font-weight: 600; white-space: nowrap; }
+  .tag { display: inline-block; font-size: 7.8pt; padding: 0 5px; border-radius: 8px; background: #eef2ff; color: #3730a3; margin-right: 2px; white-space: nowrap; }
+  .t-web { background: #ede9fe; color: #5b21b6; } .t-api { background: #fff4e5; color: #9a3412; } .t-db { background: #e0ecff; color: #1e40af; }
+  .t-msg { background: #fce7f3; color: #9d174d; } .t-job { background: #fef3c7; color: #92400e; } .t-ops { background: #e8f5e9; color: #166534; }
+  .matrix td, .matrix th { text-align: center; padding: 3px 4px; } .matrix td:first-child, .matrix th:first-child { text-align: left; }
+  .dot { color: #0f766e; font-weight: 700; }
+  .keep { break-inside: avoid; }
+  .small { font-size: 8.4pt; color: #5b6475; }
+  svg text { font-family: "Segoe UI", Arial, sans-serif; }
+</style>
+</head>
+<body>
+
+<div class="cover">
+  <h1>OMS on AWS – Use Cases and Deployed Components</h1>
+  <div class="sub">What the multi-tenant fund order management system does, and which application component serves each use case on AWS</div>
+  <div class="meta">
+    <div>Tenants<b>ALC · ARC</b></div>
+    <div>Environment<b>Internal, us-east-1</b></div>
+    <div>Live release<b>9fe485af68e3</b></div>
+    <div>Date<b>26 Nov 2026</b></div>
+  </div>
+</div>
+
+<h2>1. Overview</h2>
+<p>The OMS lets asset-management clients run fund investing online, from account opening through to settlement. It is a multi-tenant SaaS for two client firms: <b>ALC (Alpha Capital)</b> and <b>ARC (Al Rajhi Capital)</b>.</p>
+<ul>
+  <li><b>Customers</b> open an account (KYC), move cash in and out, and buy and sell mutual funds.</li>
+  <li>The firm's <b>back office</b> approves customers and oversees cash, orders, funds and batch processing.</li>
+  <li>Scheduled <b>batch jobs</b> connect to the bank (ANB) and to the fund administration system (APX).</li>
+</ul>
+<p>Each tenant has its own portal URLs, logins and data. They share one deployment: the same code, Lambdas and databases, with every row tagged by tenant.</p>
+
+<h3>Actors</h3>
+<table>
+  <tr><th style="width:22%">Actor</th><th>Description</th><th style="width:26%">Uses</th></tr>
+  <tr><td><b>Prospect / Customer</b></td><td>An investor of ALC or ARC: opens an account, funds it, trades funds and views the portfolio.</td><td>Onboarding portal, Customer portal</td></tr>
+  <tr><td><b>Back-office user</b></td><td>Compliance and operations staff of one tenant: review KYC, monitor cash and orders, maintain funds and NAVs, manage staff logins.</td><td>Back-office portal</td></tr>
+  <tr><td><b>Batch scheduler</b></td><td>EventBridge Scheduler: runs the bank and APX jobs, and the outbox sweeps that re-send events.</td><td>ECS Fargate jobs, events Lambdas</td></tr>
+  <tr><td><b>External systems (simulated)</b></td><td><b>ANB</b> (bank: deposit statement, withdrawal payments) and <b>Advent APX</b> (NAV feed, trade execution).</td><td>Batch jobs</td></tr>
+  <tr><td><b>DevOps / Release manager</b></td><td>Ships releases, rolls back and onboards new tenants.</td><td>GitHub Actions, CloudFormation</td></tr>
+</table>
+
+<div class="figure">
+<svg viewBox="0 0 1000 470" width="100%" xmlns="http://www.w3.org/2000/svg">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker></defs>
+  <rect width="1000" height="470" fill="#fff"/>
+  <!-- actors -->
+  <g font-size="13" font-weight="600" text-anchor="middle">
+    <circle cx="60" cy="90" r="13" fill="none" stroke="#1d2433" stroke-width="1.6"/><line x1="60" y1="103" x2="60" y2="135" stroke="#1d2433" stroke-width="1.6"/><line x1="40" y1="115" x2="80" y2="115" stroke="#1d2433" stroke-width="1.6"/><line x1="60" y1="135" x2="45" y2="158" stroke="#1d2433" stroke-width="1.6"/><line x1="60" y1="135" x2="75" y2="158" stroke="#1d2433" stroke-width="1.6"/>
+    <text x="60" y="178">Customer</text>
+    <circle cx="60" cy="285" r="13" fill="none" stroke="#1d2433" stroke-width="1.6"/><line x1="60" y1="298" x2="60" y2="330" stroke="#1d2433" stroke-width="1.6"/><line x1="40" y1="310" x2="80" y2="310" stroke="#1d2433" stroke-width="1.6"/><line x1="60" y1="330" x2="45" y2="353" stroke="#1d2433" stroke-width="1.6"/><line x1="60" y1="330" x2="75" y2="353" stroke="#1d2433" stroke-width="1.6"/>
+    <text x="60" y="373">Back office</text>
+    <rect x="895" y="140" width="90" height="46" rx="6" fill="#fef3c7" stroke="#b45309"/><text x="940" y="160" font-size="12">Scheduler</text><text x="940" y="176" font-size="10.5" font-weight="400">EventBridge</text>
+    <rect x="895" y="300" width="90" height="46" rx="6" fill="#f3f4f6" stroke="#6b7280"/><text x="940" y="320" font-size="12">ANB · APX</text><text x="940" y="336" font-size="10.5" font-weight="400">(simulated)</text>
+  </g>
+  <!-- system boundary -->
+  <rect x="130" y="15" width="740" height="440" rx="14" fill="#fbfcfe" stroke="#94a3b8" stroke-dasharray="6 4"/>
+  <text x="145" y="36" font-size="12" font-weight="700" fill="#374151">OMS (per tenant: ALC · ARC)</text>
+  <!-- groups -->
+  <g font-size="11.5">
+    <text x="150" y="62" font-weight="700" fill="#5b21b6">Onboarding portal</text>
+    <ellipse cx="225" cy="85" rx="75" ry="16" fill="#ede9fe" stroke="#6d28d9"/><text x="225" y="89" text-anchor="middle">UC-01 Register</text>
+    <ellipse cx="225" cy="122" rx="75" ry="16" fill="#ede9fe" stroke="#6d28d9"/><text x="225" y="126" text-anchor="middle">UC-02 Submit KYC</text>
+    <ellipse cx="225" cy="159" rx="75" ry="16" fill="#ede9fe" stroke="#6d28d9"/><text x="225" y="163" text-anchor="middle">UC-03 Track status</text>
+
+    <text x="320" y="62" font-weight="700" fill="#5b21b6">Customer portal</text>
+    <ellipse cx="405" cy="85" rx="85" ry="16" fill="#ede9fe" stroke="#6d28d9"/><text x="405" y="89" text-anchor="middle">UC-05 Notify deposit</text>
+    <ellipse cx="405" cy="122" rx="85" ry="16" fill="#ede9fe" stroke="#6d28d9"/><text x="405" y="126" text-anchor="middle">UC-06 Withdraw</text>
+    <ellipse cx="405" cy="159" rx="85" ry="16" fill="#ede9fe" stroke="#6d28d9"/><text x="405" y="163" text-anchor="middle">UC-07 Browse funds</text>
+    <ellipse cx="405" cy="196" rx="85" ry="16" fill="#ede9fe" stroke="#6d28d9"/><text x="405" y="200" text-anchor="middle">UC-08 Buy fund</text>
+    <ellipse cx="405" cy="233" rx="85" ry="16" fill="#ede9fe" stroke="#6d28d9"/><text x="405" y="237" text-anchor="middle">UC-09 Sell fund</text>
+    <ellipse cx="405" cy="270" rx="85" ry="16" fill="#ede9fe" stroke="#6d28d9"/><text x="405" y="274" text-anchor="middle">UC-10 Cancel order</text>
+    <ellipse cx="405" cy="307" rx="85" ry="16" fill="#ede9fe" stroke="#6d28d9"/><text x="405" y="311" text-anchor="middle">UC-11 View portfolio</text>
+    <ellipse cx="225" cy="196" rx="75" ry="16" fill="#e0ecff" stroke="#1d4ed8"/><text x="225" y="200" text-anchor="middle">UC-04 Sign in</text>
+
+    <text x="150" y="350" font-weight="700" fill="#5b21b6">Back-office portal</text>
+    <ellipse cx="240" cy="373" rx="90" ry="16" fill="#ede9fe" stroke="#6d28d9"/><text x="240" y="377" text-anchor="middle">UC-12 Review KYC</text>
+    <ellipse cx="240" cy="410" rx="90" ry="16" fill="#ede9fe" stroke="#6d28d9"/><text x="240" y="414" text-anchor="middle">UC-13 Monitor dashboards</text>
+    <ellipse cx="430" cy="373" rx="90" ry="16" fill="#ede9fe" stroke="#6d28d9"/><text x="430" y="377" text-anchor="middle">UC-14 Manage funds/NAV</text>
+    <ellipse cx="430" cy="410" rx="90" ry="16" fill="#ede9fe" stroke="#6d28d9"/><text x="430" y="414" text-anchor="middle">UC-15 Manage staff users</text>
+
+    <text x="560" y="62" font-weight="700" fill="#92400e">Batch processing (every tenant)</text>
+    <ellipse cx="680" cy="100" rx="110" ry="16" fill="#fef3c7" stroke="#b45309"/><text x="680" y="104" text-anchor="middle">UC-16 Credit deposits (ANB)</text>
+    <ellipse cx="680" cy="140" rx="110" ry="16" fill="#fef3c7" stroke="#b45309"/><text x="680" y="144" text-anchor="middle">UC-17 Pay withdrawals (ANB)</text>
+    <ellipse cx="680" cy="180" rx="110" ry="16" fill="#fef3c7" stroke="#b45309"/><text x="680" y="184" text-anchor="middle">UC-18 Price &amp; execute (APX)</text>
+    <ellipse cx="680" cy="220" rx="110" ry="16" fill="#fce7f3" stroke="#be185d"/><text x="680" y="224" text-anchor="middle">UC-19 Deliver events</text>
+
+    <text x="560" y="300" font-weight="700" fill="#166534">Operations</text>
+    <ellipse cx="680" cy="330" rx="110" ry="16" fill="#e8f5e9" stroke="#15803d"/><text x="680" y="334" text-anchor="middle">UC-20 Release &amp; roll back</text>
+    <ellipse cx="680" cy="370" rx="110" ry="16" fill="#e8f5e9" stroke="#15803d"/><text x="680" y="374" text-anchor="middle">UC-21 Onboard a tenant</text>
+  </g>
+  <g stroke="#64748b" stroke-width="1.1">
+    <line x1="80" y1="110" x2="150" y2="90"/><line x1="80" y1="118" x2="150" y2="122"/><line x1="80" y1="125" x2="150" y2="158"/><line x1="80" y1="130" x2="150" y2="192"/>
+    <line x1="85" y1="112" x2="320" y2="85"/>
+    <line x1="80" y1="315" x2="150" y2="373"/><line x1="80" y1="320" x2="150" y2="405"/><line x1="80" y1="310" x2="150" y2="200"/>
+    <line x1="895" y1="160" x2="790" y2="110"/><line x1="895" y1="163" x2="790" y2="140"/><line x1="895" y1="168" x2="790" y2="180"/><line x1="895" y1="175" x2="790" y2="218"/>
+    <line x1="895" y1="315" x2="790" y2="145" stroke-dasharray="4 3"/>
+  </g>
+  <text x="140" y="448" font-size="10.5" fill="#64748b">The customer reaches every customer-portal use case; lines are simplified. DevOps actor (UC-20, UC-21) not drawn.</text>
+</svg>
+<div class="caption">Figure 1. Use case map. Purple: portal use cases. Amber: scheduled batch use cases. Pink: event delivery between services. Green: operations.</div>
+</div>
+
+<h2>2. Use cases</h2>
+<table>
+  <tr><th style="width:7%">ID</th><th style="width:19%">Use case</th><th style="width:11%">Actor</th><th>Main flow</th><th style="width:25%">Components (in order)</th></tr>
+  <tr><td class="uc">UC-01</td><td>Register / open a login</td><td>Prospect</td><td>Enters name, email, mobile and password in the tenant's onboarding portal. A login and customer id are created for that tenant, and the KYC service is notified.</td><td><span class="tag t-web">Onboarding</span> <span class="tag t-api">Auth API</span> <span class="tag t-db">OmsAuth</span> <span class="tag t-msg">CustomerRegistered → KYC</span></td></tr>
+  <tr><td class="uc">UC-02</td><td>Submit KYC application</td><td>Customer</td><td>Fills in national id, date of birth, address, occupation, source of funds and income (must be 18 or over). Status becomes <i>Pending</i>, and Auth is told the new status.</td><td><span class="tag t-web">Onboarding</span> <span class="tag t-api">KYC API</span> <span class="tag t-db">OmsKyc</span> <span class="tag t-msg">KycStatusChanged → Auth</span></td></tr>
+  <tr><td class="uc">UC-03</td><td>Track application status</td><td>Customer</td><td>Sees Pending, Approved or Rejected (with the reason). Once approved, a link goes to the customer portal.</td><td><span class="tag t-web">Onboarding</span> <span class="tag t-api">KYC API</span></td></tr>
+  <tr><td class="uc">UC-04</td><td>Sign in (tenant-scoped)</td><td>Customer, Back office</td><td>Signs in on the tenant's URL and receives a token containing the tenant. Using that token on another tenant's URL is refused (403).</td><td><span class="tag t-web">any portal</span> <span class="tag t-api">Auth API</span> <span class="tag t-db">OmsAuth</span></td></tr>
+  <tr><td class="uc">UC-05</td><td>Notify a deposit</td><td>Customer</td><td>Gives the amount and the ANB transfer reference. The request stays pending until the ANB deposit job (UC-16) confirms it.</td><td><span class="tag t-web">Customer</span> <span class="tag t-api">Cash API</span> <span class="tag t-db">OmsCash</span></td></tr>
+  <tr><td class="uc">UC-06</td><td>Request a withdrawal</td><td>Customer</td><td>Gives the amount and an IBAN. Available cash is checked and the amount reserved; the ANB withdrawals job (UC-17) pays it.</td><td><span class="tag t-web">Customer</span> <span class="tag t-api">Cash API</span> <span class="tag t-db">OmsCash</span></td></tr>
+  <tr><td class="uc">UC-07</td><td>Browse funds</td><td>Customer</td><td>Lists the tenant's own funds with NAV, NAV date, category and minimum investment.</td><td><span class="tag t-web">Customer</span> <span class="tag t-api">Orders API</span> <span class="tag t-db">OmsOrders</span></td></tr>
+  <tr><td class="uc">UC-08</td><td>Buy a fund</td><td>Customer</td><td>Enters an amount (at least the fund's minimum). This starts the order saga: Orders sends <i>ReserveCash</i>, and Cash checks the balance and holds the amount. The order is <i>Awaiting cash</i>, then <i>Pending</i>, or <i>Rejected</i> with the reason. It is executed at the next NAV (UC-18).</td><td><span class="tag t-web">Customer</span> <span class="tag t-api">Orders API (saga)</span> <span class="tag t-msg">ReserveCash → Cash</span> <span class="tag t-api">Cash events</span> <span class="tag t-msg">CashReserved → Orders</span></td></tr>
+  <tr><td class="uc">UC-09</td><td>Sell a fund</td><td>Customer</td><td>Enters units; holdings minus pending sells are checked. The saga waits for execution (UC-18), then sends <i>CreditCash</i>. If the credit fails, the units are returned.</td><td><span class="tag t-web">Customer</span> <span class="tag t-api">Orders API (saga)</span> <span class="tag t-db">OmsOrders</span></td></tr>
+  <tr><td class="uc">UC-10</td><td>Cancel an order</td><td>Customer</td><td>Cancels an order that is still Awaiting cash or Pending. For a buy, the saga sends <i>ReleaseCash</i> (compensation) and finishes as Cancelled once Cash confirms.</td><td><span class="tag t-web">Customer</span> <span class="tag t-api">Orders API (saga)</span> <span class="tag t-msg">ReleaseCash → Cash</span></td></tr>
+  <tr><td class="uc">UC-11</td><td>View portfolio and cash</td><td>Customer</td><td>Total value, holdings at the latest NAV, cash balance and available cash, recent orders, and the cash ledger and requests.</td><td><span class="tag t-web">Customer</span> <span class="tag t-api">Orders API</span> + <span class="tag t-api">Cash API</span></td></tr>
+  <tr><td class="uc">UC-12</td><td>Review KYC</td><td>Back office</td><td>Opens pending applications and approves or rejects them (a reason is required). On approval, Cash opens the account and Orders lets the customer trade.</td><td><span class="tag t-web">Back office</span> <span class="tag t-api">KYC API</span> <span class="tag t-msg">KycStatusChanged → Auth, Cash, Orders</span></td></tr>
+  <tr><td class="uc">UC-13</td><td>Monitor the business</td><td>Back office</td><td>Dashboard (including settlements needing attention), customer list (with cash accounts), fund orders with each order's saga state and step timeline, cash requests and batch job runs, for this tenant only.</td><td><span class="tag t-web">Back office</span> <span class="tag t-api">KYC</span> <span class="tag t-api">Cash</span> <span class="tag t-api">Orders</span> APIs</td></tr>
+  <tr><td class="uc">UC-14</td><td>Manage funds and NAV</td><td>Back office</td><td>Creates or updates the tenant's funds (name, category, minimum, active) and can override a NAV.</td><td><span class="tag t-web">Back office</span> <span class="tag t-api">Orders API</span> <span class="tag t-db">OmsOrders</span></td></tr>
+  <tr><td class="uc">UC-15</td><td>Manage back-office users</td><td>Back office</td><td>Lists and creates staff logins for this tenant. The first admin of each tenant is created at deploy time.</td><td><span class="tag t-web">Back office</span> <span class="tag t-api">Auth API</span> <span class="tag t-db">OmsAuth</span></td></tr>
+  <tr><td class="uc">UC-16</td><td>Credit deposits (ANB)</td><td>Scheduler</td><td>Every 30 min, for each tenant: matches pending deposits to the ANB statement, credits matches and rejects unmatched ones (a reference starting <code>REJECT</code> simulates one).</td><td><span class="tag t-job">Scheduler</span> <span class="tag t-job">ECS anb-cash-deposit</span> <span class="tag t-db">OmsCash</span></td></tr>
+  <tr><td class="uc">UC-17</td><td>Pay withdrawals (ANB)</td><td>Scheduler</td><td>Every 30 min, for each tenant: pays pending withdrawals to their IBANs and debits the reserved cash.</td><td><span class="tag t-job">Scheduler</span> <span class="tag t-job">ECS anb-withdrawals</span> <span class="tag t-db">OmsCash</span></td></tr>
+  <tr><td class="uc">UC-18</td><td>Price and execute orders (APX)</td><td>Scheduler</td><td>Hourly, for each tenant: loads new NAVs (simulated ±1%), executes pending orders and updates holdings. The saga then sends <i>CaptureCash</i> (buy) or <i>CreditCash</i> (sell). If settlement fails, it compensates: the execution is undone and the order marked Failed.</td><td><span class="tag t-job">ECS apx-sync</span> <span class="tag t-db">OmsOrders</span> <span class="tag t-msg">CaptureCash / CreditCash → Cash</span></td></tr>
+  <tr><td class="uc">UC-19</td><td>Deliver integration events</td><td>System</td><td>Events and saga commands are saved with each change, then sent to the subscribers' SQS queues. Each events Lambda applies a message once; failures retry, then go to the dead-letter queue. A 5-minute sweep re-sends anything left unsent and handles overdue saga steps (re-send, then reject or flag NeedsAttention).</td><td><span class="tag t-db">outbox</span> <span class="tag t-msg">SQS + endpoint</span> <span class="tag t-api">events Lambdas</span> <span class="tag t-job">sweep schedule</span></td></tr>
+  <tr><td class="uc">UC-20</td><td>Release and roll back</td><td>DevOps</td><td>A push to main builds, snapshots the database, migrates, switches the apps, publishes the portals per tenant and runs the smoke test. If anything fails, the previous release comes back automatically. A manual rollback redeploys any earlier release.</td><td><span class="tag t-ops">GitHub Actions</span> <span class="tag t-ops">S3/ECR artifacts</span> <span class="tag t-ops">CloudFormation</span> <span class="tag t-job">ECS db-deploy</span></td></tr>
+  <tr><td class="uc">UC-21</td><td>Onboard a new tenant</td><td>DevOps</td><td>Add the tenant code, its CloudFront distributions and admin secret, its funds and branding; then deploy.</td><td><span class="tag t-ops">code + stack generator</span> <span class="tag t-ops">pipeline</span></td></tr>
+</table>
+
+<h3 class="keep">Key flow: buying a fund with the order saga (UC-08, UC-18)</h3>
+<div class="figure">
+<svg viewBox="0 0 1000 300" width="100%" xmlns="http://www.w3.org/2000/svg">
+  <defs><marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#374151"/></marker>
+  <marker id="mp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#be185d"/></marker></defs>
+  <rect width="1000" height="300" fill="#fff"/>
+  <g font-size="12" font-weight="600" text-anchor="middle">
+    <rect x="20" y="10" width="140" height="34" rx="6" fill="#ede9fe" stroke="#6d28d9"/><text x="90" y="32">Customer portal</text>
+    <rect x="200" y="10" width="150" height="34" rx="6" fill="#fff4e5" stroke="#c2410c"/><text x="275" y="32">Orders API (Lambda)</text>
+    <rect x="390" y="10" width="140" height="34" rx="6" fill="#fce7f3" stroke="#be185d"/><text x="460" y="32">SQS queues</text>
+    <rect x="570" y="10" width="160" height="34" rx="6" fill="#fff4e5" stroke="#c2410c"/><text x="650" y="32">Cash events (Lambda)</text>
+    <rect x="770" y="10" width="180" height="34" rx="6" fill="#fff4e5" stroke="#c2410c"/><text x="860" y="32">Orders events (Lambda)</text>
+  </g>
+  <g stroke="#cbd5e1" stroke-dasharray="4 4"><line x1="90" y1="44" x2="90" y2="290"/><line x1="275" y1="44" x2="275" y2="290"/><line x1="460" y1="44" x2="460" y2="290"/><line x1="650" y1="44" x2="650" y2="290"/><line x1="860" y1="44" x2="860" y2="290"/></g>
+  <g font-size="11">
+    <line x1="90" y1="70" x2="273" y2="70" stroke="#374151" marker-end="url(#m)"/><text x="182" y="64" text-anchor="middle">POST /api/orders/me (Buy 20,000)</text>
+    <text x="285" y="92">order AwaitingCash + saga ReservingCash + ReserveCash in outbox (one transaction)</text>
+    <line x1="275" y1="108" x2="90" y2="108" stroke="#374151" marker-end="url(#m)"/><text x="182" y="102" text-anchor="middle">200 OK · Awaiting cash</text>
+    <line x1="275" y1="128" x2="458" y2="128" stroke="#be185d" marker-end="url(#mp)"/><text x="367" y="122" text-anchor="middle" fill="#9d174d">ReserveCash → cash-events</text>
+    <line x1="460" y1="150" x2="648" y2="150" stroke="#be185d" marker-end="url(#mp)"/><text x="555" y="144" text-anchor="middle" fill="#9d174d">deliver (SQS trigger)</text>
+    <text x="660" y="172">check available cash; reserve 20,000 (OmsCash)</text>
+    <line x1="650" y1="190" x2="462" y2="190" stroke="#be185d" marker-end="url(#mp)"/><text x="555" y="184" text-anchor="middle" fill="#9d174d">CashReserved → orders-events</text>
+    <line x1="460" y1="212" x2="858" y2="212" stroke="#be185d" marker-end="url(#mp)"/><text x="660" y="206" text-anchor="middle" fill="#9d174d">deliver</text>
+    <text x="700" y="234">saga AwaitingExecution, order → Pending</text>
+    <line x1="90" y1="256" x2="273" y2="256" stroke="#374151" marker-end="url(#m)"/><text x="182" y="250" text-anchor="middle">refresh: Pending (about 1 s later)</text>
+    <text x="285" y="282" fill="#64748b">Later: APX executes → CaptureCash → CashCaptured → saga Completed (on failure: undo + ReleaseCash). No funds → Rejected.</text>
+  </g>
+</svg>
+<div class="caption">Figure 2. A buy order spans two services and two databases. Fund Orders orchestrates it as a saga, with commands and replies over SQS, timeouts and compensation; there is no shared database.</div>
+</div>
+
+<h2>3. Application components and where they are deployed</h2>
+<table>
+  <tr><th style="width:19%">Component</th><th style="width:13%">Package</th><th style="width:27%">Deployed to (AWS)</th><th>Responsibility</th><th style="width:10%">Use cases</th></tr>
+  <tr><td><b>Onboarding portal</b><br><span class="small">Angular 22</span></td><td>web build</td><td>S3 <code>omsonaws-onboarding-…</code> + CloudFront ×2 (ALC, ARC)</td><td>Registration, KYC form, application status</td><td>01–04</td></tr>
+  <tr><td><b>Customer portal</b><br><span class="small">Angular 22</span></td><td>web build</td><td>S3 <code>omsonaws-customer-…</code> + CloudFront ×2</td><td>Portfolio, funds, buy/sell/cancel, cash</td><td>04–11</td></tr>
+  <tr><td><b>Back-office portal</b><br><span class="small">Angular 22</span></td><td>web build</td><td>S3 <code>omsonaws-backoffice-…</code> + CloudFront ×2</td><td>KYC review, dashboard, customers, orders, cash, funds, jobs</td><td>04, 12–15</td></tr>
+  <tr><td><b>Auth service</b><br><span class="small">.NET 10</span></td><td>auth.zip</td><td>Lambda <code>omsonaws-auth</code> via API Gateway <code>/api/auth/*</code>; Lambda <code>omsonaws-auth-events</code> ← SQS <code>omsonaws-auth-events</code></td><td>Logins, tenant tokens, customer ids, staff users; keeps a copy of the KYC status</td><td>01, 04, 15</td></tr>
+  <tr><td><b>KYC service</b><br><span class="small">.NET 10</span></td><td>kyc.zip</td><td>Lambda <code>omsonaws-kyc</code> (<code>/api/kyc/*</code>); <code>omsonaws-kyc-events</code> ← SQS</td><td>KYC applications and decisions; customer list; KYC statistics</td><td>02, 03, 12, 13</td></tr>
+  <tr><td><b>Cash Management service</b><br><span class="small">.NET 10</span></td><td>cash.zip</td><td>Lambda <code>omsonaws-cash</code> (<code>/api/cash/*</code>); <code>omsonaws-cash-events</code> ← SQS</td><td>Accounts, ledger, deposits and withdrawals; saga participant: hold, debit, credit and release, each idempotent per order</td><td>05, 06, 08, 10, 11, 13, 18</td></tr>
+  <tr><td><b>Fund Order Management service</b><br><span class="small">.NET 10</span></td><td>orders.zip</td><td>Lambda <code>omsonaws-orders</code> (<code>/api/orders/*</code>); <code>omsonaws-orders-events</code> ← SQS</td><td>Funds and NAVs, orders, holdings, portfolio, dashboard; <b>order saga orchestrator</b> (state, steps, timeouts, compensation)</td><td>07–11, 13, 14</td></tr>
+  <tr><td><b>ANB Cash Deposit job</b></td><td>jobs image</td><td>ECS Fargate task <code>omsonaws-anb-cash-deposit</code>; Scheduler every 30 min</td><td>Credits matched deposits (every tenant)</td><td>16</td></tr>
+  <tr><td><b>ANB Withdrawals job</b></td><td>jobs image</td><td>ECS Fargate task <code>omsonaws-anb-withdrawals</code>; Scheduler every 30 min</td><td>Pays withdrawals (every tenant)</td><td>17</td></tr>
+  <tr><td><b>APX Sync job</b></td><td>jobs image</td><td>ECS Fargate task <code>omsonaws-apx-sync</code>; Scheduler hourly</td><td>Updates NAVs and executes orders; hands each execution to the order saga (debit or credit)</td><td>18</td></tr>
+  <tr><td><b>Database package</b></td><td>db-deploy image</td><td>ECS Fargate task <code>omsonaws-db-deploy</code> (run by the pipeline)</td><td>Migrates the 4 databases, creates the service logins, seeds each tenant's admin and funds</td><td>20, 21</td></tr>
+  <tr><td><b>Service databases</b></td><td>EF Core migrations</td><td>RDS SQL Server Express (one instance): <code>OmsAuth</code>, <code>OmsKyc</code>, <code>OmsCash</code>, <code>OmsOrders</code></td><td>Each service's own data, tenant-tagged; one login per service</td><td>all</td></tr>
+  <tr><td><b>Integration events</b></td><td>(in service code)</td><td>SQS queues + dead-letter queues ×4, SQS VPC endpoint, outbox and saga-timeout sweep schedules ×4</td><td>Reliable service-to-service messaging; order saga commands and replies</td><td>01, 02, 08, 10, 12, 18, 19</td></tr>
+  <tr><td><b>Release pipeline</b></td><td>deploy.yml, release.sh</td><td>GitHub Actions → OIDC role → S3 artifacts, ECR, CloudFormation <code>omsonaws</code></td><td>Build, deploy, smoke test, automatic and manual rollback</td><td>20, 21</td></tr>
+</table>
+<p class="small">Shared code (<code>Oms.Core</code>: tenancy, outbox, events, data models; <code>Oms.ServiceDefaults</code>: hosting, JWT, Swagger) is compiled into each service package; it is not deployed separately. Secrets (DB logins, JWT key, tenant admins) come from Secrets Manager at runtime, and logs go to CloudWatch.</p>
+
+<h2>4. Use case × component matrix</h2>
+<table class="matrix">
+  <tr><th style="width:24%">Use case</th><th>Onboard.</th><th>Customer</th><th>Back off.</th><th>Auth</th><th>KYC</th><th>Cash</th><th>Orders</th><th>Jobs</th><th>SQS</th></tr>
+  <tr><td>UC-01 Register</td><td class="dot">●</td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td></tr>
+  <tr><td>UC-02 Submit KYC</td><td class="dot">●</td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td></tr>
+  <tr><td>UC-03 Track status</td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td></td><td></td><td></td><td></td></tr>
+  <tr><td>UC-04 Sign in</td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td></td><td></td><td></td><td></td><td></td></tr>
+  <tr><td>UC-05 Notify deposit</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td></td><td></td><td></td></tr>
+  <tr><td>UC-06 Withdraw</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td></td><td></td><td></td></tr>
+  <tr><td>UC-07 Browse funds</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td></td><td class="dot">●</td><td></td><td></td></tr>
+  <tr><td>UC-08 Buy fund</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td></td><td class="dot">●</td></tr>
+  <tr><td>UC-09 Sell fund</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td></td><td class="dot">●</td><td></td><td></td></tr>
+  <tr><td>UC-10 Cancel order</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td></td><td class="dot">●</td></tr>
+  <tr><td>UC-11 Portfolio and cash</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td></td><td></td></tr>
+  <tr><td>UC-12 Review KYC</td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td></td><td class="dot">●</td></tr>
+  <tr><td>UC-13 Monitor</td><td></td><td></td><td class="dot">●</td><td></td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td></td><td></td></tr>
+  <tr><td>UC-14 Funds and NAV</td><td></td><td></td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td></td><td></td></tr>
+  <tr><td>UC-15 Staff users</td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td></td><td></td><td></td><td></td><td></td></tr>
+  <tr><td>UC-16 Credit deposits</td><td></td><td></td><td></td><td></td><td></td><td class="dot">●</td><td></td><td class="dot">●</td><td></td></tr>
+  <tr><td>UC-17 Pay withdrawals</td><td></td><td></td><td></td><td></td><td></td><td class="dot">●</td><td></td><td class="dot">●</td><td></td></tr>
+  <tr><td>UC-18 Price and execute</td><td></td><td></td><td></td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td></tr>
+  <tr><td>UC-19 Deliver events</td><td></td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td></td><td class="dot">●</td></tr>
+</table>
+
+<h2>5. Tenant endpoints</h2>
+<table>
+  <tr><th>Tenant</th><th>Onboarding (KYC)</th><th>Customer OMS</th><th>Back office</th><th>Back-office admin</th></tr>
+  <tr><td><b>ALC</b> Alpha Capital</td><td>d31uwki4x55n5u.cloudfront.net</td><td>d2b93yce3k0hiw.cloudfront.net</td><td>d3vtxo9hi12hc5.cloudfront.net</td><td><code>admin@alc.local</code></td></tr>
+  <tr><td><b>ARC</b> Al Rajhi Capital</td><td>dx00c3xcebsl3.cloudfront.net</td><td>d3n22mix4w17yo.cloudfront.net</td><td>d3ff9kav844l7q.cloudfront.net</td><td><code>admin@arc.local</code></td></tr>
+</table>
+<p class="small">Every portal domain also serves the API at <code>/api/{auth|kyc|cash|orders}</code>, with Swagger at <code>/api/{service}/swagger</code>. Admin passwords are in Secrets Manager (<code>omsonaws/backoffice-admin-alc</code> and <code>-arc</code>).</p>
+
+</body>
+</html>

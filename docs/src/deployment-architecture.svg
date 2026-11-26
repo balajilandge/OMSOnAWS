@@ -128,9 +128,9 @@
     <rect x="1170" y="328" width="185" height="64" rx="9" fill="#fff4e5" stroke="#c2410c"/>
     <text x="1262" y="350" class="t2" text-anchor="middle">KYC</text><text x="1262" y="368" class="xs" text-anchor="middle">API + events Lambda</text><text x="1262" y="384" class="xs" text-anchor="middle">dotnet10</text>
     <rect x="1368" y="328" width="185" height="64" rx="9" fill="#fff4e5" stroke="#c2410c"/>
-    <text x="1460" y="350" class="t2" text-anchor="middle">Cash Management</text><text x="1460" y="368" class="xs" text-anchor="middle">API + events Lambda</text><text x="1460" y="384" class="xs" text-anchor="middle">reservations, settlement</text>
+    <text x="1460" y="350" class="t2" text-anchor="middle">Cash Management</text><text x="1460" y="368" class="xs" text-anchor="middle">API + events Lambda</text><text x="1460" y="384" class="xs" text-anchor="middle">saga participant</text>
     <rect x="1566" y="328" width="185" height="64" rx="9" fill="#fff4e5" stroke="#c2410c"/>
-    <text x="1658" y="350" class="t2" text-anchor="middle">Fund Orders</text><text x="1658" y="368" class="xs" text-anchor="middle">API + events Lambda</text><text x="1658" y="384" class="xs" text-anchor="middle">dotnet10</text>
+    <text x="1658" y="350" class="t2" text-anchor="middle">Fund Orders</text><text x="1658" y="368" class="xs" text-anchor="middle">API + events Lambda</text><text x="1658" y="384" class="xs" text-anchor="middle">saga orchestrator</text>
   </g>
   <circle cx="1146" cy="336" r="10" fill="#be185d"/><text x="1146" y="340" class="num" text-anchor="middle" style="font-size:10.5px">5</text>
   <circle cx="1344" cy="336" r="10" fill="#be185d"/><text x="1344" y="340" class="num" text-anchor="middle" style="font-size:10.5px">5</text>
@@ -161,15 +161,15 @@
   <line x1="1658" y1="392" x2="1658" y2="412" stroke="#1d4ed8" stroke-width="1.4" marker-end="url(#arb)"/>
 
   <rect x="972" y="532" width="480" height="98" rx="10" fill="#fce7f3" stroke="#be185d"/>
-  <text x="990" y="555" class="t2">Integration events · Amazon SQS via VPC interface endpoint</text>
+  <text x="990" y="555" class="t2">Events + order saga · Amazon SQS via VPC endpoint</text>
   <text x="990" y="576" class="xs">outbox in each DB → queues auth / kyc / cash / orders-events (+ DLQ each)</text>
-  <text x="990" y="594" class="xs">→ each service's events Lambda (inbox de-duplicates; 5 tries, then DLQ)</text>
-  <text x="990" y="612" class="xs">CustomerRegistered · KycStatusChanged · Order* · CashReserved/Failed</text>
+  <text x="990" y="594" class="xs">→ events Lambdas (inbox de-duplicates; 5 tries, then DLQ)</text>
+  <text x="990" y="612" class="xs">Orders→Cash: Reserve/Capture/Credit/ReleaseCash ⇄ replies · 2-min timeouts</text>
 
   <rect x="1468" y="532" width="283" height="98" rx="10" fill="#fff4e5" stroke="#c2410c"/>
   <text x="1484" y="555" class="t2">ECS Fargate tasks (each tenant)</text>
   <text x="1484" y="576" class="xs">ANB deposit / withdrawals → OmsCash</text>
-  <text x="1484" y="594" class="xs">APX sync → OmsOrders → OrderExecuted</text>
+  <text x="1484" y="594" class="xs">APX sync → OmsOrders → saga debit/credit</text>
   <text x="1484" y="612" class="xs">db-deploy (pipeline, master login)</text>
   <circle cx="1726" cy="542" r="10" fill="#be185d"/><text x="1726" y="546" class="num" text-anchor="middle" style="font-size:10.5px">5</text>
 
@@ -177,7 +177,7 @@
   <text x="978" y="696" class="t2">EventBridge Scheduler</text>
   <text x="978" y="716" class="xs">deposits + withdrawals: 30 min</text>
   <text x="978" y="733" class="xs">APX sync: hourly</text>
-  <text x="978" y="750" class="xs">outbox sweep per service: 5 min</text>
+  <text x="978" y="750" class="xs">outbox + saga-timeout sweep: 5 min</text>
   <rect x="1232" y="672" width="255" height="96" rx="9" fill="#fdecec" stroke="#b91c1c"/>
   <text x="1250" y="696" class="t2">Secrets Manager (9)</text>
   <text x="1250" y="716" class="xs">DB master · 4 service-login passwords</text>
@@ -225,10 +225,10 @@
   <text x="1380" y="930" class="s">• DB migrates before apps switch</text>
   <text x="1380" y="952" class="s">• Smoke test checks tenant isolation</text>
   <text x="1380" y="974" class="s">• Login per service: no cross-DB access</text>
-  <text x="1380" y="996" class="s">• Outbox + sweeper: no event lost on failure</text>
+  <text x="1380" y="996" class="s">• Outbox + order saga: retries, compensation</text>
   <text x="1380" y="1018" class="s">• Release id in portals and /health</text>
   <text x="1380" y="1040" class="s">• OIDC, least-privilege deploy policy</text>
   <text x="1380" y="1062" class="s">• Secrets never leave AWS</text>
 
-  <text x="1770" y="1128" class="s" text-anchor="end" style="font-size:11.5px">Numbered badges in C show which pipeline step updates each component · live release 51b2f279c319 · Nov 2026</text>
+  <text x="1770" y="1128" class="s" text-anchor="end" style="font-size:11.5px">Numbered badges in C show which pipeline step updates each component · live release 9fe485af68e3 · Nov 2026</text>
 </svg>

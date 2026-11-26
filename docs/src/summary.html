@@ -1,0 +1,264 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OMS on AWS – Project Summary</title>
+<style>
+  @page { size: A4; margin: 15mm 14mm 16mm 14mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1d2433; font-size: 10pt; line-height: 1.45; margin: 0; background: #fff; }
+  h1 { font-size: 24pt; margin: 0 0 4px; letter-spacing: -0.3px; }
+  h2 { font-size: 14pt; margin: 20px 0 8px; padding-bottom: 4px; border-bottom: 2px solid #0f766e; break-after: avoid; }
+  h3 { font-size: 11pt; margin: 14px 0 6px; break-after: avoid; }
+  p { margin: 0 0 8px; }
+  ul { margin: 0 0 8px; padding-left: 20px; } li { margin-bottom: 2px; }
+  ol { margin: 0 0 8px; padding-left: 20px; }
+  code { font-family: Consolas, monospace; font-size: 8.8pt; background: #f1f3f6; padding: 0 3px; border-radius: 3px; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 12px; font-size: 9.1pt; }
+  th, td { border: 1px solid #d9dee7; padding: 4px 7px; text-align: left; vertical-align: top; }
+  th { background: #f1f3f6; font-weight: 600; }
+  tr { break-inside: avoid; }
+  .cover { border-left: 6px solid #0f766e; padding: 6px 0 6px 16px; margin-bottom: 16px; }
+  .sub { color: #5b6475; font-size: 11pt; }
+  .meta { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 14px 0 6px; }
+  .meta div { background: #f1f3f6; border-radius: 6px; padding: 7px 9px; font-size: 8.6pt; color: #5b6475; }
+  .meta b { display: block; font-size: 10.5pt; color: #1d2433; }
+  .callout { background: #e6f4f2; border-radius: 6px; padding: 9px 12px; margin: 8px 0 12px; }
+  .figure { border: 1px solid #d9dee7; border-radius: 8px; padding: 6px; margin: 8px 0 6px; break-inside: avoid; }
+  .figure img { width: 100%; display: block; }
+  .caption { color: #5b6475; font-size: 8.6pt; margin-top: 4px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 8px 0 12px; }
+  .two > div { border: 1px solid #d9dee7; border-radius: 6px; padding: 8px 10px; break-inside: avoid; }
+  .two h4 { margin: 0 0 4px; font-size: 10pt; }
+  .alc { border-left: 5px solid #2563eb !important; } .arc { border-left: 5px solid #0d9488 !important; }
+  .ok { color: #047857; font-weight: 600; } .bad { color: #b91c1c; font-weight: 600; }
+  .small { font-size: 8.6pt; color: #5b6475; }
+  .keep { break-inside: avoid; }
+  .pb { break-before: page; }
+</style>
+</head>
+<body>
+
+<div class="cover">
+  <h1>OMS on AWS</h1>
+  <div class="sub">Multi-tenant fund order management system: architecture, serverless deployment, release and rollback</div>
+  <div class="meta">
+    <div>Repository<b>balajilandge/OMSOnAWS</b></div>
+    <div>Environment<b>Internal (AWS us-east-1)</b></div>
+    <div>Live release<b>9fe485af68e3</b></div>
+    <div>Status as of<b>26 Nov 2026</b></div>
+  </div>
+</div>
+
+<h2>1. Summary</h2>
+<p>A sample fund order management system (OMS), run as a multi-tenant SaaS for two client firms: <b>ALC (Alpha Capital)</b> and <b>ARC (Al Rajhi Capital)</b>. It is deployed end to end on serverless AWS:</p>
+<ul>
+  <li>three Angular portals, each with its own URLs for each tenant;</li>
+  <li>four .NET 10 microservices on AWS Lambda, each with its own database;</li>
+  <li>integration events between the services over Amazon SQS, with an orchestrated saga for the order cash steps;</li>
+  <li>three batch jobs on ECS Fargate;</li>
+  <li>a SQL Server database package.</li>
+</ul>
+<p>GitHub Actions builds and deploys every package with no stored AWS keys (OIDC). Every release is versioned by commit and rolls back automatically when its smoke test fails.</p>
+<div class="callout">
+  <b>Where it stands:</b> release <code>9fe485af68e3</code> is live for both tenants, including the order saga.
+  <ul>
+    <li>The release passed its smoke test for both tenants.</li>
+    <li>The order saga passed all local tests: buy, sell, cancel, a timeout re-send, giving up after the retries, and compensation when the debit fails.</li>
+    <li>Live checks on AWS passed: tenant isolation, CloudFront tenant headers, separate sign-ins per tenant, and an event round trip from KYC through SQS to Auth in about 1 second.</li>
+    <li>The full business flow passed locally for both tenants. On AWS, KYC approval, trading and the batch jobs still need a back-office sign-in to test.</li>
+  </ul>
+</div>
+
+<h3>Requirements covered</h3>
+<table>
+  <tr><th style="width:36%">Requirement</th><th>How it is met</th></tr>
+  <tr><td>Internal environment in the AlphaCentrix AWS account</td><td>CloudFormation stacks <code>omsonaws-bootstrap</code> and <code>omsonaws</code> in us-east-1</td></tr>
+  <tr><td>Code in a private GitHub repository</td><td>Private repo. GitHub Actions authenticates to AWS through OIDC, trusted for the <code>main</code> branch only.</td></tr>
+  <tr><td>3 Angular builds in separate S3 buckets</td><td>Customer Onboarding (KYC), Customer OMS and Back office: one S3 bucket each, plus one CloudFront distribution per portal per tenant (6 in total)</td></tr>
+  <tr><td>Lambda microservices behind API Gateway</td><td>Auth, KYC, Cash Management and Fund Order Management on .NET 10, behind one HTTP API. Each package also runs as its SQS events consumer.</td></tr>
+  <tr><td>ECS containers for batch jobs</td><td>ANB Cash Deposit, ANB Withdrawals and APX Sync on ECS Fargate, started by EventBridge Scheduler. Each run covers every tenant.</td></tr>
+  <tr><td>SQL Server database package</td><td>EF Core migrations for the 4 service databases, shipped as a container (<code>db-deploy</code>), plus an idempotent SQL script per database for review</td></tr>
+  <tr><td><b>Separate database per microservice</b> (scale independently)</td><td><code>OmsAuth</code>, <code>OmsKyc</code>, <code>OmsCash</code> and <code>OmsOrders</code>, each with its own SQL login. They share one RDS instance for now; any of them can move to its own instance by changing a connection string.</td></tr>
+  <tr><td><b>Orders uses Cash through a saga</b> (balance check and debit)</td><td>Fund Orders orchestrates every cash step as commands to the Cash service (reserve, debit, credit, release), with replies, compensation, timeouts and a per-order step log.</td></tr>
+  <tr><td><b>SaaS multi-tenancy</b> (ALC and ARC)</td><td>A tenant id on every row, with automatic filters. The tenant comes from the portal URL and is confirmed by the login token. Each tenant has its own branding, admin and funds.</td></tr>
+  <tr><td>Rollback plan</td><td>Immutable releases, automatic rollback on a failed smoke test, manual redeploy of any earlier release, and a database snapshot before every migration</td></tr>
+</table>
+
+<h2>2. Architecture</h2>
+<div class="figure">
+  <img src="../deployment-architecture.png" alt="Deployment architecture">
+  <div class="caption">Figure 1. Build (A), deploy steps (B), AWS runtime (C) and rollback strategy (D). The numbered badges in C show which deploy step updates each component.</div>
+</div>
+
+<h3>AWS components</h3>
+<table>
+  <tr><th style="width:26%">Component</th><th>Purpose</th></tr>
+  <tr><td>CloudFront (×6) + S3 (×3)</td><td>One distribution per portal per tenant, all serving the same bucket and build. A CloudFront function serves <code>config.&lt;tenant&gt;.json</code> as <code>/config.json</code> and rewrites portal routes to the app. The <code>/api/*</code> route goes to API Gateway with the tenant header attached.</td></tr>
+  <tr><td>API Gateway HTTP API</td><td><code>ANY /api/{svc}/{proxy+}</code>, one route per service. Swagger UI at <code>/api/{svc}/swagger</code>.</td></tr>
+  <tr><td>Lambda (×8, dotnet10)</td><td>The 4 HTTP APIs plus 4 events consumers (the same package with <code>OMS_LAMBDA_MODE=events</code>), all in the default VPC.</td></tr>
+  <tr><td>Amazon SQS</td><td>One queue per consuming service plus a dead-letter queue each (after 5 attempts). The Lambdas reach SQS through an interface VPC endpoint, so no NAT gateway is needed.</td></tr>
+  <tr><td>RDS SQL Server Express</td><td>db.t3.micro, private. Holds the 4 service databases, each reachable only with its service's login.</td></tr>
+  <tr><td>ECS Fargate + EventBridge Scheduler</td><td>Batch jobs (deposits and withdrawals every 30 min, APX sync hourly), the DB-deploy task, and an outbox sweep for each service every 5 minutes.</td></tr>
+  <tr><td>Secrets Manager (9)</td><td>DB master login, 4 service-login passwords, the JWT signing key, and a back-office admin for each tenant. Read at runtime; never stored in GitHub.</td></tr>
+  <tr><td>S3 artifacts + ECR</td><td>Every release under <code>releases/&lt;id&gt;/</code> for 180 days (the template is staged there too); immutable image tags, last 30 kept.</td></tr>
+  <tr><td>CloudWatch Logs · IAM</td><td>Logs for the 8 Lambdas and the ECS tasks (14 days). The GitHub OIDC deploy role and the CloudFormation execution role.</td></tr>
+</table>
+
+<h2>3. Multi-tenancy (SaaS)</h2>
+<div class="two">
+  <div class="alc"><h4>ALC · Alpha Capital</h4>
+    Onboarding <code>d31uwki4x55n5u.cloudfront.net</code><br>Customer OMS <code>d2b93yce3k0hiw.cloudfront.net</code><br>Back office <code>d3vtxo9hi12hc5.cloudfront.net</code><br>
+    <span class="small">Admin <code>admin@alc.local</code> · funds ALSEQ, ALMUR, ALGCC, ALSUK, ALBAL · blue branding</span></div>
+  <div class="arc"><h4>ARC · Al Rajhi Capital</h4>
+    Onboarding <code>dx00c3xcebsl3.cloudfront.net</code><br>Customer OMS <code>d3n22mix4w17yo.cloudfront.net</code><br>Back office <code>d3ff9kav844l7q.cloudfront.net</code><br>
+    <span class="small">Admin <code>admin@arc.local</code> · funds ARSEQ, ARMUR, ARSUK, ARGRW · teal branding</span></div>
+</div>
+<table>
+  <tr><th style="width:24%">Layer</th><th>How the tenant is enforced</th></tr>
+  <tr><td>Portal URL</td><td>Each tenant's distributions serve that tenant's configuration (name, accent colour, release) and add <code>X-Oms-Tenant</code> to API calls. That header overrides anything the browser sends, so a user can't switch tenant by editing requests.</td></tr>
+  <tr><td>Sign-in</td><td>Users belong to a tenant; the same email can register separately with each one. The JWT carries a <code>tid</code> claim. A token used on the other tenant's URL gets 403, and the portal signs the user out. Sessions are stored per tenant.</td></tr>
+  <tr><td>Data</td><td>Every table except the outbox and inbox has <code>TenantId</code>. A global query filter returns only the current tenant's rows, or nothing when no tenant is set. New rows are stamped automatically, and a write to another tenant's row throws.</td></tr>
+  <tr><td>Events and jobs</td><td>Every event carries its tenant, and the consumer sets it before handling. The batch jobs loop over the tenants and record one job run per tenant.</td></tr>
+  <tr><td>Onboarding a client</td><td>Add it to <code>Tenants.All</code>, its distributions and admin secret in <code>infra/gen_stack.py</code>, its funds in <code>OrdersReferenceData</code>, and its code to <code>release.sh</code>.</td></tr>
+</table>
+
+<h2>4. Databases and integration events</h2>
+<p>Each service owns its own data. No service reads another service's database, and the SQL logins enforce this: the Cash login, for example, has no access to OmsAuth or OmsOrders and cannot change the schema.</p>
+<table>
+  <tr><th style="width:15%">Database</th><th style="width:15%">Login</th><th>Owns</th></tr>
+  <tr><td>OmsAuth</td><td><code>oms_auth</code></td><td>Users, customer identities (issues the customer ids), copy of the KYC status</td></tr>
+  <tr><td>OmsKyc</td><td><code>oms_kyc</code></td><td>KYC customers and applications (owns the KYC status)</td></tr>
+  <tr><td>OmsCash</td><td><code>oms_cash</code></td><td>Cash accounts, ledger, deposit and withdrawal requests, order reservations, ANB job runs</td></tr>
+  <tr><td>OmsOrders</td><td><code>oms_orders</code></td><td>Funds and NAVs, fund orders, holdings, approved traders, APX job runs</td></tr>
+</table>
+<table>
+  <tr><th style="width:24%">Event</th><th style="width:24%">From → To</th><th>Effect</th></tr>
+  <tr><td>CustomerRegistered</td><td>Auth → KYC</td><td>Creates the KYC customer record</td></tr>
+  <tr><td>KycStatusChanged</td><td>KYC → Auth, Cash, Orders</td><td>Auth shows the status. On approval, Cash opens the account and Orders allows trading.</td></tr>
+</table>
+
+<h3>Order saga: Fund Orders ⇄ Cash</h3>
+<p>Fund Orders never touches cash itself. It orchestrates each order's cash steps with the Cash service. The saga record is kept in <code>OrderSagas</code> (current state, next deadline, retries), and every step is logged in <code>OrderSagaSteps</code>.</p>
+<table>
+  <tr><th style="width:18%">When</th><th style="width:16%">Command</th><th style="width:26%">Replies</th><th>Effect</th></tr>
+  <tr><td>Customer places a buy</td><td>ReserveCash</td><td>CashReserved / CashReservationFailed</td><td>Balance check and hold. The order goes from Awaiting cash to Pending, or is Rejected with the reason.</td></tr>
+  <tr><td>APX executes the buy</td><td>CaptureCash</td><td>CashCaptured / CashCaptureFailed</td><td>The hold is debited. <b>If the debit fails:</b> the holding is undone, the order is marked Failed and the hold is released.</td></tr>
+  <tr><td>APX executes a sell</td><td>CreditCash</td><td>CashCredited / CashCreditFailed</td><td>Proceeds credited. <b>If the credit fails:</b> the units are returned and the order is marked Failed.</td></tr>
+  <tr><td>Cancel, or unwinding after a failure</td><td>ReleaseCash</td><td>CashReleased</td><td>The hold is released. If the release arrives first, a later reserve is refused.</td></tr>
+</table>
+<p class="keep"><b>Safe to repeat:</b> Cash records the outcome of each command per order, so a re-sent command gets the same answer and never moves money twice. <b>Timeouts:</b> each step waits up to 2 minutes for a reply, and the sweep re-sends an overdue command up to 3 times. After that, an unanswered reservation is rejected and its hold released; an unanswered debit or credit is flagged <b>NeedsAttention</b>, and the back-office dashboard shows a count of these. The back-office Fund orders page shows each order's saga state and its full step timeline.</p>
+<p class="keep"><b>Reliability:</b> each event is saved in the same database transaction as the change that raised it (an outbox), then sent. A sweeper re-sends anything that didn't go out. Consumers record the ids of messages they've handled (an inbox), so a message delivered twice is applied only once. A message that keeps failing moves to a dead-letter queue after 5 attempts. Locally the same events travel over plain HTTP.</p>
+
+<h2>5. Application</h2>
+<h3>Business flow (per tenant)</h3>
+<ol>
+  <li>A customer registers and submits KYC in the tenant's <b>Onboarding</b> portal.</li>
+  <li>The tenant's back office approves or rejects the application. On approval the Cash service opens the account and the Orders service enables trading.</li>
+  <li>In the <b>Customer OMS</b> the customer deposits, withdraws (the amount is reserved) and places fund orders. Each order starts a saga: a buy shows <b>Awaiting cash</b> until Cash reserves the amount, then becomes Pending, or Rejected with the reason.</li>
+  <li>The batch jobs then complete the work, for every tenant:
+    <ul>
+      <li><b>ANB Cash Deposit</b> credits matched deposits.</li>
+      <li><b>ANB Withdrawals</b> pays out withdrawals.</li>
+      <li><b>APX Sync</b> updates NAVs and executes pending orders; the saga then debits (buy) or credits (sell) the cash through Cash, and undoes the execution if that fails.</li>
+    </ul>
+  </li>
+</ol>
+<h3>Microservices</h3>
+<table>
+  <tr><th style="width:16%">Service</th><th style="width:9%">Port</th><th>Main endpoints</th></tr>
+  <tr><td>Auth</td><td>5101</td><td>tenant, register, login, me; users (back office)</td></tr>
+  <tr><td>KYC</td><td>5102</td><td>me (get/submit); applications (list, get, approve, reject); customers; admin/stats</td></tr>
+  <tr><td>Cash</td><td>5103</td><td>me; me/deposits; me/withdrawals; requests; admin/accounts, stats, jobs</td></tr>
+  <tr><td>Fund orders</td><td>5104</td><td>funds; me (orders, place, cancel); me/portfolio; admin/orders, orders/{id}/saga, dashboard, jobs</td></tr>
+</table>
+<p>Back-office screens that need data from several services (dashboard, customers, batch jobs, portfolio) combine those services' calls in the portal; each service only returns its own data. Every service exposes <code>/api/{svc}/health</code>, which reports the release and the tenants.</p>
+<h3>Repository layout</h3>
+<table>
+  <tr><th style="width:32%">Path</th><th>Contents</th></tr>
+  <tr><td><code>api/Oms.Core/{Tenancy,Data,Messaging}</code></td><td>Tenant context, base DbContext (tenant filters, outbox, inbox), event contracts, dispatcher, consumer, SQS and HTTP transports</td></tr>
+  <tr><td><code>api/Oms.Core/{Auth,Kyc,Cash,Orders}</code></td><td>Each service's entities, DbContext, migrations and reference data</td></tr>
+  <tr><td><code>api/Oms.ServiceDefaults</code></td><td>Shared hosting: tenant middleware, JWT, errors, health, Swagger, events-consumer mode</td></tr>
+  <tr><td><code>api/Oms.{Auth,Kyc,Cash,Orders}.Api</code></td><td>Controllers and event handlers</td></tr>
+  <tr><td><code>jobs/Oms.Jobs</code> · <code>db/Oms.DbDeploy</code></td><td>Batch jobs (per tenant) · database package (4 databases, logins, tenant seed data)</td></tr>
+  <tr><td><code>web/</code></td><td>Angular workspace: 3 apps plus a shared library (API client, tenant branding, per-tenant sessions)</td></tr>
+  <tr><td><code>infra/</code> · <code>.github/workflows</code></td><td><code>bootstrap.yml</code>, generated <code>oms-stack.yml</code> (<code>gen_stack.py</code>), <code>scripts/release.sh</code> · deploy and run-job workflows</td></tr>
+</table>
+
+<h2>6. Release pipeline</h2>
+<table>
+  <tr><th style="width:5%">#</th><th style="width:26%">Step</th><th>What happens</th></tr>
+  <tr><td>1</td><td>Build</td><td>4 Lambda zips, 3 Angular builds, an SQL script per database and 2 images, uploaded to S3 and ECR under the release id</td></tr>
+  <tr><td>2</td><td>Plan + snapshot</td><td>Checks the release exists and records what is currently deployed. Takes a manual RDS snapshot (the newest 3 are kept).</td></tr>
+  <tr><td>3</td><td>Stage + run DB package</td><td>The stack gets the new DB release only. The db-deploy task migrates the 4 databases, sets up the service logins and seeds each tenant.</td></tr>
+  <tr><td>4</td><td>Switch apps</td><td>All 8 Lambdas and the 3 job definitions move to the new release.</td></tr>
+  <tr><td>5</td><td>Publish portals</td><td>Each build goes to its bucket with a configuration file per tenant; all 6 distributions are invalidated.</td></tr>
+  <tr><td>6</td><td>Smoke test</td><td>For each tenant: every portal serves this release and that tenant's configuration, all 4 health checks pass, and the tenant sees only its own funds.</td></tr>
+  <tr><td>7</td><td>Rollback (on failure)</td><td>The previous release is redeployed and smoke-tested again.</td></tr>
+</table>
+
+<h2>7. Rollback plan</h2>
+<table>
+  <tr><th style="width:24%">Scenario</th><th>Action</th></tr>
+  <tr><td>Deploy fails after the build</td><td>Automatic: the previous release of the Lambdas, jobs and portals is redeployed.</td></tr>
+  <tr><td>Problem found later</td><td>Run <i>Deploy to AWS</i> with <code>release</code> set to an earlier id. The build and DB steps are skipped.</td></tr>
+  <tr><td>Back to before the database split</td><td>The stack still provides the old single-database settings, and the old <code>AlphaOms</code> database is left untouched, so earlier releases still run after a rollback.</td></tr>
+  <tr><td>Bad database migration</td><td>Migrations are forward-only (expand/contract), so the previous code keeps working on the new schema. If data must go back, restore the pre-deploy snapshot, which covers all 4 databases.</td></tr>
+</table>
+
+<h3>Rollbacks so far</h3>
+<table>
+  <tr><th>Run</th><th>What happened</th><th>Result</th></tr>
+  <tr><td>#4–#7</td><td>Rollback drill: deploy, manual rollback, simulated smoke failure, roll forward</td><td class="ok">All passed (automatic rollback in 2 m 49 s)</td></tr>
+  <tr><td>#11</td><td>Split release: the stack template went over CloudFormation's inline size limit</td><td class="ok">Nothing changed; it is now staged in S3</td></tr>
+  <tr><td>#12</td><td>Split release: the SQL that creates the service logins was invalid</td><td class="ok">Rolled back automatically; fixed and tested locally</td></tr>
+  <tr><td>#13</td><td>Split + multi-tenancy release</td><td class="ok">Live; smoke test passed for both tenants</td></tr>
+  <tr><td>9fe485af68e3</td><td>Order saga release</td><td class="ok">Live; smoke test passed for both tenants</td></tr>
+</table>
+
+<h2>8. Testing done</h2>
+<table>
+  <tr><th style="width:22%">Where</th><th>What was verified</th></tr>
+  <tr><td>Local, both tenants</td><td>Registration through to settlement, reconciled for both tenants (ALC 25,000 cash and ARC 5,000 cash, each with 20,000 in holdings):
+    <ul>
+      <li>register, KYC submit and approval; the approval reached Auth, Cash and Orders as events</li>
+      <li>deposits, one credited and one rejected</li>
+      <li>buy reserved; oversized buy rejected; cancellation released its cash</li>
+      <li>APX execution and settlement; withdrawal paid</li>
+    </ul></td></tr>
+  <tr><td>Local, order saga</td><td>All 6 cases passed:
+    <ul>
+      <li>buy (reserve, then execute, then debit) and sell (execute, then credit the proceeds)</li>
+      <li>cancel releases the hold</li>
+      <li>a command re-sent after a timeout gets the same answer, with no second hold</li>
+      <li>after the retries run out, the order is rejected and its hold released</li>
+      <li>when the debit fails, the holding is undone, the order marked Failed and the hold released; cash and holdings still reconcile</li>
+    </ul></td></tr>
+  <tr><td>Local, isolation</td><td>Each tenant sees only its own funds, customers, orders and job runs. A token or password from one tenant is refused on the other. Each SQL login reaches only its own database.</td></tr>
+  <tr><td>Local, UI</td><td>The ARC back office shows ARC branding; its dashboard, customers and batch-job pages combine data from several services.</td></tr>
+  <tr><td>AWS, live</td><td>All 6 portals serve their own tenant's configuration. Each tenant gets only its own funds, even when the browser sends the other tenant's header. Separate sign-ins work per tenant, and a cross-tenant token gets 403. The event round trip from KYC through SQS to Auth took 0.5–1.1 s.</td></tr>
+</table>
+
+<h2>9. Open items and next steps</h2>
+<ul>
+  <li><b>On AWS, still to test:</b> KYC approval, cash, orders and the batch jobs need a back-office sign-in (the admin secrets). Restoring a database snapshot is also untested.</li>
+  <li><b>Clean-up:</b> drop the old <code>AlphaOms</code> database once rolling back to a release before the split is no longer needed.</li>
+  <li><b>Enterprise move:</b> move the repo to the enterprise GitHub organisation, then update the OIDC trust and the <code>AWS_ROLE_ARN</code> variable.</li>
+  <li><b>Hardening:</b>
+    <ul>
+      <li>custom domains per tenant (e.g. alc.… / arc.…) with ACM certificates, and WAF on CloudFront;</li>
+      <li>private subnets for Fargate, Multi-AZ RDS, and a separate RDS instance for busy services;</li>
+      <li>alarms on the dead-letter queues.</li>
+    </ul>
+  </li>
+  <li><b>Cost:</b>
+    <ul>
+      <li>RDS (db.t3.micro, Express) is the main fixed cost once free-tier hours run out.</li>
+      <li>The SQS VPC endpoint adds about $7 a month.</li>
+      <li>Fargate is about $2 a month and Secrets Manager about $3.</li>
+    </ul>
+  </li>
+</ul>
+
+</body>
+</html>
