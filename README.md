@@ -55,7 +55,7 @@ The portals call `/api/...` on their own origin. Locally, [`web/proxy.conf.json`
 | Path | Notes |
 |---|---|
 | `api/Oms.Core` | Entities, `OmsDbContext`, migrations, cash/holding movement rules (`Trading`), PBKDF2 password hashing |
-| `api/Oms.ServiceDefaults` | Shared service hosting: Lambda/Kestrel, JWT validation, ProblemDetails errors, `/api/{svc}/health` |
+| `api/Oms.ServiceDefaults` | Shared service hosting: Lambda/Kestrel, JWT validation, ProblemDetails errors, `/api/{svc}/health`, Swagger UI at `/api/{svc}/swagger` (disable with `Swagger__Enabled=false`) |
 | `api/Oms.{Auth,Kyc,Cash,Orders}.Api` | One Lambda package each. Auth issues HS256 JWTs; the other services validate them (`BackOffice` / `Customer` policies) |
 | `jobs/Oms.Jobs` | `Oms.Jobs <job-name>`. Each run is recorded in `JobRuns` (visible in the back office). Exit code 1 means failure. |
 | `db/Oms.DbDeploy` | Migrate + seed. Re-running it changes nothing. The admin password comes from config (Secrets Manager on AWS). |

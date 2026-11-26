@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
+using Microsoft.OpenApi.Models;
 using Oms.Core.Data;
 using Oms.Core.Domain;
 
@@ -62,7 +63,22 @@ public static class ServiceDefaultsExtensions
             .AddJsonOptions(o => o.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
         builder.Services.AddProblemDetails();
         builder.Services.AddEndpointsApiExplorer();
-        builder.Services.AddSwaggerGen();
+        builder.Services.AddSwaggerGen(o =>
+        {
+            o.SwaggerDoc("v1", new OpenApiInfo { Title = "OMS API", Version = "v1" });
+            var bearer = new OpenApiSecurityScheme
+            {
+                Name = "Authorization",
+                In = ParameterLocation.Header,
+                Type = SecuritySchemeType.Http,
+                Scheme = "bearer",
+                BearerFormat = "JWT",
+                Description = "Token from POST /api/auth/login (paste the token only, without 'Bearer ').",
+                Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" },
+            };
+            o.AddSecurityDefinition("Bearer", bearer);
+            o.AddSecurityRequirement(new OpenApiSecurityRequirement { [bearer] = Array.Empty<string>() });
+        });
 
         var jwt = config.GetSection("Jwt").Get<JwtOptions>() ?? new JwtOptions();
         var key = jwt.Key();
@@ -106,10 +122,22 @@ public static class ServiceDefaultsExtensions
                 options: null, contentType: "application/problem+json");
         }));
 
-        if (app.Environment.IsDevelopment())
+        // Swagger lives under the service's own path (/api/{service}/swagger) because API Gateway and CloudFront
+        // only forward /api/{service}/*. On by default; set Swagger__Enabled=false to turn it off.
+        if (app.Configuration.GetValue("Swagger:Enabled", true))
         {
-            app.UseSwagger();
-            app.UseSwaggerUI();
+            var title = $"OMS {service} API";
+            app.UseSwagger(o =>
+            {
+                o.RouteTemplate = $"api/{service}/swagger/{{documentName}}/swagger.json";
+                o.PreSerializeFilters.Add((doc, _) => doc.Info.Title = title);
+            });
+            app.UseSwaggerUI(o =>
+            {
+                o.RoutePrefix = $"api/{service}/swagger";
+                o.SwaggerEndpoint("v1/swagger.json", title);
+                o.DocumentTitle = title;
+            });
         }
 
         app.UseAuthentication();
