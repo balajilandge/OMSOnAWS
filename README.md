@@ -32,7 +32,7 @@ A sample investment OMS built to test, end to end, how 4 kinds of packages are d
 
 ## Run locally
 
-Prerequisites: .NET 8 SDK, Node 22+, local SQL Server (default instance, Windows auth).
+Prerequisites: .NET 10 SDK, Node 22+, local SQL Server (default instance, Windows auth).
 
 ```bash
 dotnet run --project db/Oms.DbDeploy            # creates/migrates AlphaOms, seeds funds + admin@oms.local / LocalAdmin#2026

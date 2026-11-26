@@ -155,7 +155,7 @@ Resources:
     Properties:
       FunctionName: !Sub ${AWS::StackName}-auth
       Description: !Sub 'OMS Auth service, release ${ReleaseId}'
-      Runtime: dotnet8
+      Runtime: dotnet10
       Handler: Oms.Auth.Api
       MemorySize: 1024
       Timeout: 30
@@ -193,7 +193,7 @@ Resources:
     Properties:
       FunctionName: !Sub ${AWS::StackName}-kyc
       Description: !Sub 'OMS KYC service, release ${ReleaseId}'
-      Runtime: dotnet8
+      Runtime: dotnet10
       Handler: Oms.Kyc.Api
       MemorySize: 1024
       Timeout: 30
@@ -231,7 +231,7 @@ Resources:
     Properties:
       FunctionName: !Sub ${AWS::StackName}-cash
       Description: !Sub 'OMS Cash Management service, release ${ReleaseId}'
-      Runtime: dotnet8
+      Runtime: dotnet10
       Handler: Oms.Cash.Api
       MemorySize: 1024
       Timeout: 30
@@ -269,7 +269,7 @@ Resources:
     Properties:
       FunctionName: !Sub ${AWS::StackName}-orders
       Description: !Sub 'OMS Fund Order Management service, release ${ReleaseId}'
-      Runtime: dotnet8
+      Runtime: dotnet10
       Handler: Oms.Orders.Api
       MemorySize: 1024
       Timeout: 30
