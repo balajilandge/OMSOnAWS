@@ -4,7 +4,7 @@ Description: >-
   OMSOnAWS internal environment (multi-tenant SaaS: ALC - Alpha Capital, ARC - Al Rajhi Capital). Four package types:
   (1) three Angular portals on S3 + CloudFront, one set of CloudFront URLs per tenant (the URL fixes the tenant);
   (2) .NET Lambda microservices behind one API Gateway HTTP API: auth, kyc, cash, orders (each with its own SQL
-      database and an SQS consumer Lambda; transactional outbox) and notify (SMS; outside the VPC, DynamoDB);
+      database and an SQS consumer Lambda; transactional outbox) notify (SMS) and chat (customer assistant, Bedrock), both outside the VPC with DynamoDB;
   (3) ECS Fargate batch jobs on EventBridge schedules (ANB cash deposit, ANB withdrawals, APX sync);
   (4) the SQL Server database package (EF Core migrations for the four service databases) run as a one-off ECS task.
   All four service databases (OmsAuth, OmsKyc, OmsCash, OmsOrders) share one RDS SQL Server Express instance for now;
@@ -34,6 +34,17 @@ Parameters:
     Description: >-
       Internal test environments only. With the simulated SMS gateway, return sign-in codes in the API response and
       show them in the back-office SMS log so testers can sign in. Must be 'false' wherever real SMS are sent.
+  ChatProvider:
+    Type: String
+    Default: Simulated
+    AllowedValues: [Simulated, Bedrock]
+    Description: >-
+      Customer chatbot model. Simulated = rule-based placeholder (nothing leaves AWS). Bedrock = Claude on Amazon Bedrock
+      (needs model access in this account and region).
+  ChatModelId:
+    Type: String
+    Default: us.anthropic.claude-haiku-5-5
+    Description: Bedrock model or inference-profile id used when ChatProvider is Bedrock.
   JobsScheduleState:
     Type: String
     Default: ENABLED
@@ -888,6 +899,134 @@ Resources:
       FunctionResponseTypes: [ReportBatchItemFailures]
 
   # =====================================================================================
+  # Chat microservice (customer assistant): outside the VPC (calls Bedrock and the API over the internet); DynamoDB
+  # =====================================================================================
+  ChatTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${AWS::StackName}-chat
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+        - { AttributeName: SK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+        - { AttributeName: SK, KeyType: RANGE }
+      TimeToLiveSpecification: { AttributeName: ExpiresAt, Enabled: true }
+      SSESpecification: { SSEEnabled: true }
+
+  # Applied to every Bedrock turn: no personal investment advice, personal data masked, harmful content and prompt attacks filtered.
+  ChatGuardrail:
+    Type: AWS::Bedrock::Guardrail
+    Properties:
+      Name: !Sub ${AWS::StackName}-chat
+      Description: Customer chatbot - no personal investment advice, personal data masked.
+      BlockedInputMessaging: I can explain how the platform works and show your own balances and orders, but I cannot give personal investment advice. I can raise a request for an adviser.
+      BlockedOutputsMessaging: I cannot help with that. I can raise a request for an adviser if you would like.
+      TopicPolicyConfig:
+        TopicsConfig:
+          - Name: PersonalInvestmentAdvice
+            Type: DENY
+            Definition: Recommending, ranking or comparing funds or investments for a person, saying what to buy, sell or hold, or predicting returns.
+            Examples:
+              - Which fund should I buy?
+              - Should I sell my fund now?
+              - What is the best fund for me?
+      SensitiveInformationPolicyConfig:
+        PiiEntitiesConfig:
+          - { Type: INTERNATIONAL_BANK_ACCOUNT_NUMBER, Action: ANONYMIZE }
+          - { Type: CREDIT_DEBIT_CARD_NUMBER, Action: ANONYMIZE }
+          - { Type: EMAIL, Action: ANONYMIZE }
+          - { Type: PHONE, Action: ANONYMIZE }
+          - { Type: PASSWORD, Action: BLOCK }
+      ContentPolicyConfig:
+        FiltersConfig:
+          - { Type: HATE, InputStrength: HIGH, OutputStrength: HIGH }
+          - { Type: INSULTS, InputStrength: HIGH, OutputStrength: HIGH }
+          - { Type: VIOLENCE, InputStrength: HIGH, OutputStrength: HIGH }
+          - { Type: SEXUAL, InputStrength: HIGH, OutputStrength: HIGH }
+          - { Type: MISCONDUCT, InputStrength: HIGH, OutputStrength: HIGH }
+          - { Type: PROMPT_ATTACK, InputStrength: HIGH, OutputStrength: NONE }
+  ChatGuardrailVersion:
+    Type: AWS::Bedrock::GuardrailVersion
+    Properties:
+      GuardrailIdentifier: !GetAtt ChatGuardrail.GuardrailId
+      Description: Version used by the chat service
+
+  ChatRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - { Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: sts:AssumeRole }
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+        - arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess
+      Policies:
+        - PolicyName: chat
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:UpdateItem, dynamodb:Query]
+                Resource: !GetAtt ChatTable.Arn
+              - Effect: Allow
+                Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+                Resource:
+                  - arn:aws:bedrock:*::foundation-model/*
+                  - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/*
+              - Effect: Allow
+                Action: bedrock:ApplyGuardrail
+                Resource: !GetAtt ChatGuardrail.GuardrailArn
+
+  ChatLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties: { LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-chat', RetentionInDays: 14 }
+  ChatFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: ChatLogGroup
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-chat
+      Description: !Sub 'OMS Chat service (customer assistant), release ${ReleaseId}'
+      Runtime: dotnet10
+      Handler: Oms.Chat.Api
+      MemorySize: 512
+      Timeout: 29
+      Role: !GetAtt ChatRole.Arn
+      TracingConfig: { Mode: Active }
+      Code: { S3Bucket: !Ref ArtifactsBucket, S3Key: !Sub 'releases/${ReleaseId}/lambda/chat.zip' }
+      Environment:
+        Variables:
+          ASPNETCORE_ENVIRONMENT: Production
+          OMS_RELEASE: !Ref ReleaseId
+          Jwt__SigningKey: !Sub '{{resolve:secretsmanager:${JwtSecret}}}'
+          Chat__Provider: !Ref ChatProvider
+          Chat__ModelId: !Ref ChatModelId
+          Chat__GuardrailId: !GetAtt ChatGuardrail.GuardrailId
+          Chat__GuardrailVersion: !GetAtt ChatGuardrailVersion.Version
+          Chat__Store: DynamoDb
+          Chat__Table: !Ref ChatTable
+          # The assistant's lookups call the same API as the portals, with the customer's own token.
+          Chat__Services__auth: !Sub 'https://${ServicesApi}.execute-api.${AWS::Region}.amazonaws.com'
+          Chat__Services__kyc: !Sub 'https://${ServicesApi}.execute-api.${AWS::Region}.amazonaws.com'
+          Chat__Services__cash: !Sub 'https://${ServicesApi}.execute-api.${AWS::Region}.amazonaws.com'
+          Chat__Services__orders: !Sub 'https://${ServicesApi}.execute-api.${AWS::Region}.amazonaws.com'
+  ChatPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ChatFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${ServicesApi}/*
+  ChatIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties: { ApiId: !Ref ServicesApi, IntegrationType: AWS_PROXY, IntegrationUri: !GetAtt ChatFunction.Arn, PayloadFormatVersion: '2.0' }
+  ChatRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref ServicesApi, RouteKey: 'ANY /api/chat/{proxy+}', Target: !Sub 'integrations/${ChatIntegration}' }
+
+  # =====================================================================================
   # (3) ECS batch jobs + (4) DB deploy task
   # =====================================================================================
   Cluster:
@@ -1497,6 +1636,10 @@ Outputs:
     Value: !Ref NotifyEventsDlq
   NotifyTableName:
     Value: !Ref NotifyTable
+  ChatTableName:
+    Value: !Ref ChatTable
+  ChatGuardrailId:
+    Value: !GetAtt ChatGuardrail.GuardrailId
   ApiUrl:
     Value: !GetAtt ServicesApi.ApiEndpoint
   ClusterName:

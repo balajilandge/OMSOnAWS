@@ -5,7 +5,7 @@ A sample investment OMS, built as a **multi-tenant SaaS** for two client firms: 
 | # | Package | What | Folder | AWS |
 |---|---|---|---|---|
 | 1 | Angular builds (3) | **Customer Onboarding** (public KYC), **Customer portal** (public OMS), **Back office**. One build serves both tenants. | [`web/projects/`](web/projects) | S3 bucket each + one CloudFront URL per portal **per tenant** |
-| 2 | Lambda packages (5) | **Auth**, **KYC**, **Cash Management**, **Fund Order Management** and **Notifications** (SMS) microservices (ASP.NET Core 10) | [`api/`](api) | Each package runs as 2 Lambdas: the HTTP API behind API Gateway, and the SQS events consumer. Notifications runs outside the VPC and uses DynamoDB. |
+| 2 | Lambda packages (6) | **Auth**, **KYC**, **Cash Management**, **Fund Order Management**, **Notifications** (SMS) and **Chat** (customer assistant) microservices (ASP.NET Core 10) | [`api/`](api) | Each package runs as 2 Lambdas: the HTTP API behind API Gateway, and the SQS events consumer. Notifications and Chat run outside the VPC and use DynamoDB. |
 | 3 | Container image | Batch jobs: **ANB Cash Deposit**, **ANB Withdrawals**, **APX Sync** (each run covers every tenant) | [`jobs/Oms.Jobs`](jobs/Oms.Jobs) | ECS Fargate tasks on EventBridge schedules |
 | 4 | Database package | EF Core migrations for the 4 service databases, plus service logins, reference data per tenant and an idempotent SQL script per database | [`db/Oms.DbDeploy`](db/Oms.DbDeploy), `api/Oms.Core/{Auth,Kyc,Cash,Orders}/Migrations` | One-off ECS task → RDS SQL Server Express |
 
@@ -17,6 +17,7 @@ A sample investment OMS, built as a **multi-tenant SaaS** for two client firms: 
                                                                            └─► Lambda Orders ──► OmsOrders ┘ a login per service
    outbox ──► SQS (VPC endpoint) ──► auth/kyc/cash/orders/notify-events queues ──► events Lambdas (+ DLQs)
    Notifications (outside VPC, DynamoDB) ──► ISmsGateway ──► external SMS provider (placeholder: simulated)
+   Chat (outside VPC, DynamoDB) ──► Amazon Bedrock (Claude + guardrail); lookups via API Gateway with the customer's own token
    EventBridge Scheduler ─► ECS Fargate: anb-cash-deposit | anb-withdrawals (OmsCash) | apx-sync (OmsOrders)
    Deploy pipeline       ─► ECS Fargate: db-deploy (migrations for all 4 databases)
 ```
@@ -79,6 +80,20 @@ The Fund Orders service checks balances and moves cash only through the Cash ser
 - **Gateway placeholder.** `ISmsGateway` currently uses `SimulatedSmsGateway`, which records each message instead of sending it. `HttpSmsGateway` is the placeholder for the real provider, with the integration steps as TODOs. To switch: implement it, fill in the `omsonaws/sms-gateway` secret, and set `Sms__Provider=Http`.
 - **Test mode (internal environment only).** The stack parameter `SmsTestMode=true` returns the code in the sign-in response and shows it in the back-office **SMS log**, so testers can sign in while SMS is simulated. **Set it to `false` wherever real SMS are sent.**
 
+### Customer chatbot (Chat service)
+
+A chat assistant in the customer portal answers questions about the customer's own balance, orders, portfolio and KYC status, and explains how deposits, withdrawals and orders work. The service is [`api/Oms.Chat.Api`](api/Oms.Chat.Api): a Lambda outside the VPC with its data in DynamoDB.
+
+- **Model.** `IChatModel` has two implementations:
+  - `SimulatedChatModel` is the default locally and on AWS: rules and the FAQ, with the same read-only lookups, and nothing leaves the system.
+  - `BedrockChatModel` calls Claude on Amazon Bedrock through the Converse API with tool use. Switch it on with the stack parameters `ChatProvider=Bedrock` and `ChatModelId` (default `us.anthropic.claude-haiku-5-5`), after enabling the model in the account.
+- **Read-only tools.** `get_cash_balance`, `get_orders`, `get_portfolio`, `get_funds`, `get_kyc_status`. Each calls the same API the portals use, with the **customer's own token and tenant**, so the assistant can only see that customer's data. It cannot place or change anything.
+- **No personal investment advice.** Advice-type questions ("which fund should I buy?") are refused in code before any model is called, and the system prompt and a Bedrock **Guardrail** (denied topic) repeat the rule. Recommendations belong to the robo advisor, with its suitability checks and customer confirmation.
+- **Privacy.** IBANs, long numbers, emails and phone numbers are masked before a message is stored or sent to a model. The guardrail also masks personal data and blocks passwords.
+- **Limits.** 30 messages per customer per 10 minutes and 1,000 characters per message. Conversations are kept 30 days.
+- **Handoff.** "Talk to a person" raises a request with the recent conversation attached; staff see it under **Chat requests** in the back office.
+- **FAQ.** The answers are per tenant (`Knowledge` in `Safety.cs`) and sit in the model prompt. A Bedrock Knowledge Base over real fund documents can replace them later.
+
 ### Tracing (AWS X-Ray)
 
 Every microservice, event consumer and batch job is traced with **OpenTelemetry**, and the traces are sent to **AWS X-Ray**. AWS put the X-Ray SDKs in maintenance mode in February 2026 (end of support February 2027) and recommends OpenTelemetry for new instrumentation.
@@ -94,7 +109,7 @@ Every microservice, event consumer and batch job is traced with **OpenTelemetry*
 - **Searchable annotations:** `tenant`, `role`, `event_type`, `order`, `job`. The X-Ray groups `omsonaws-alc` and `omsonaws-arc` filter on `annotation.tenant`.
 - **How traces get to X-Ray:** `XRaySegmentExporter` (`api/Oms.Core/Observability`) converts the spans to X-Ray segments and sends them with `PutTraceSegments`, so no daemon or collector is needed. Lambdas send their spans at the end of each invocation. Only this exporter is X-Ray-specific; switching to OTLP/ADOT later is a one-line change.
 - **AWS setup:**
-  - Lambda active tracing is on for all 10 functions.
+  - Lambda active tracing is on for all 11 functions.
   - An X-Ray VPC endpoint serves the Lambdas in the VPC.
   - A 100% sampling rule (`omsonaws-all`) covers this internal environment.
   - API Gateway HTTP APIs have no X-Ray support, so traces start at the Lambdas.
@@ -130,6 +145,7 @@ dotnet run --project api/Oms.Auth.Api   --launch-profile http   # :5101
 dotnet run --project api/Oms.Kyc.Api    --launch-profile http   # :5102
 dotnet run --project api/Oms.Cash.Api   --launch-profile http   # :5103
 dotnet run --project api/Oms.Orders.Api --launch-profile http   # :5104
+dotnet run --project api/Oms.Chat.Api   --launch-profile http   # :5106 (chat assistant: simulated model)
 dotnet run --project api/Oms.Notify.Api --launch-profile http   # :5105 (SMS: simulated; sign-in codes are shown in test mode)
 cd web && npm install
 npm run start:onboarding    # http://localhost:4201          (add ?tenant=ARC to switch tenant; remembered per tab)
@@ -150,6 +166,7 @@ Locally all four services must be running, because events are delivered over HTT
 | `api/Oms.Core/Messaging` | Event contracts and routes, outbox publisher, dispatcher, consumer (inbox), SQS and HTTP transports, local sweeper |
 | `api/Oms.Core/{Auth,Kyc,Cash,Orders}` | Each service's entities, DbContext, migrations and reference data |
 | `api/Oms.ServiceDefaults` | Shared hosting: Lambda/Kestrel, tenant middleware, JWT, ProblemDetails, `/api/{svc}/health`, Swagger at `/api/{svc}/swagger`, and the events-consumer mode (`OMS_LAMBDA_MODE=events`) |
+| `api/Oms.Chat.Api` | Chat: customer assistant (simulated or Bedrock model), read-only tools, safety rules, DynamoDB (or in-memory) store, handoff requests |
 | `api/Oms.Notify.Api` | Notifications: SMS sender (gateway placeholder), DynamoDB (or in-memory locally) store, back-office SMS log |
 | `api/Oms.{Auth,Kyc,Cash,Orders}.Api` | Controllers and event handlers of each microservice |
 | `jobs/Oms.Jobs` | `Oms.Jobs <job-name>`. Runs per tenant and records a `JobRun` per tenant. Exit code 1 means it failed for at least one tenant. |
@@ -174,7 +191,7 @@ Runs on every push to `main` that touches app code or infra.
 |---|---|
 | **Build** | 4 Lambda zips, 3 Angular builds, an idempotent SQL script per database, and 2 container images. Stored immutably under the release id (first 12 chars of the commit SHA): `s3://omsonaws-artifacts-<acct>/releases/<id>/` and ECR tag `<id>`. The manifest is written last. |
 | **DB** | Manual RDS snapshot (`omsonaws-predeploy-*`, newest 3 kept). Then the stack is updated with only the new DB package, and the `db-deploy` ECS task migrates all 4 databases and ensures the service logins. If it fails, the pipeline stops and the apps stay on the old release. |
-| **Apps** | The stack is updated with `ReleaseId=<id>`: the 10 Lambdas (5 API, 5 events) and 3 job task definitions switch together. |
+| **Apps** | The stack is updated with `ReleaseId=<id>`: the 11 Lambdas (6 API, 5 events) and 3 job task definitions switch together. |
 | **Portals** | The 3 builds sync to their buckets with a `config.<tenant>.json` per tenant; all 6 distributions are invalidated. |
 | **Smoke test** | For each tenant: every portal serves this release and that tenant's config, every service's `/health` reports the release, and the tenant sees only its own funds from its database. |
 | **Auto-rollback** | If any step after the build fails, the previous release's Lambdas, jobs and portals are redeployed and smoke-tested. |
@@ -202,6 +219,7 @@ They are scheduled by EventBridge Scheduler: deposits and withdrawals every 30 m
 - **Unsent events.** Rows that could not be sent stay in each database's `OutboxMessages` table with `SentAt` empty, and the sweeper retries them.
 
 ### Cost (sample traffic)
+- **Chatbot:** Amazon Bedrock is pay-per-token and is only used when `ChatProvider=Bedrock` (the default is the simulated model). The Chat Lambda and DynamoDB stay within the free tier.
 - **X-Ray:** the free tier covers 100,000 traces a month. The X-Ray VPC endpoint is about $7/month.
 - **Free tier:** Lambda, API Gateway, SQS, CloudFront (6 distributions), S3, ECR and EventBridge Scheduler stay within it.
 - **RDS** `db.t3.micro` SQL Server Express: covered by the free tier or free-plan credits. It is the only always-on database, shared by the 4 service databases.

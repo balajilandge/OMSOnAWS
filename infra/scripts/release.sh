@@ -48,7 +48,7 @@ cmd_deploy_stack() {
   fi
   # A service added in a newer release (e.g. notify) has no package in an older one. The stack is deployed with the
   # older release while the DB package is staged, and on rollback, so give the older release the newer package.
-  for z in auth kyc cash orders notify; do
+  for z in auth kyc cash orders notify chat; do
     if ! aws s3api head-object --bucket "$ARTIFACTS_BUCKET" --key "releases/$release/lambda/$z.zip" >/dev/null 2>&1; then
       # --copy-props none: a plain copy (copying tags would need extra S3 permissions the deploy role does not have).
       if ! aws s3 cp "s3://$ARTIFACTS_BUCKET/releases/$db_release/lambda/$z.zip" "s3://$ARTIFACTS_BUCKET/releases/$release/lambda/$z.zip" \
@@ -176,7 +176,7 @@ cmd_smoke() {
         grep -q "\"code\": \"$code\"" <<< "$config" || { echo "$code $app: config.json is not for tenant $code"; ok=0; }
       done
       local multitenant=0
-      for svc in auth kyc cash orders notify; do
+      for svc in auth kyc cash orders notify chat; do
         local health
         if ! health=$(curl -fsS "$base/api/$svc/health"); then echo "$code $svc: health check failed"; ok=0; continue; fi
         # Services built after release ids were added report theirs; it must match what we deployed.
@@ -197,7 +197,7 @@ cmd_smoke() {
     if [ $ok = 1 ]; then log "Smoke test passed for $release (tenants: ${TENANTS[*]})"; return 0; fi
     echo "Smoke attempt $attempt failed; retrying in 15s..."; sleep 15
   done
-  for svc in auth kyc cash orders notify; do
+  for svc in auth kyc cash orders notify chat; do
     for fn in "$svc" "$svc-events"; do
       echo "---- recent $fn errors ----"
       aws logs filter-log-events --log-group-name "/aws/lambda/$STACK_NAME-$fn" --start-time $(( ($(date +%s) - 900) * 1000 )) \

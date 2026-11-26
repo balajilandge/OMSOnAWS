@@ -37,7 +37,7 @@
 
 <div class="cover">
   <h1>AWS Services used and reasons</h1>
-  <div class="sub">The 19 AWS services behind the multi-tenant OMS, what each one does here, and why it was chosen</div>
+  <div class="sub">The 20 AWS services behind the multi-tenant OMS, what each one does here, and why it was chosen</div>
   <div class="meta">
     <div>Region<b>us-east-1</b></div>
     <div>Environment<b>Internal</b></div>
@@ -51,7 +51,7 @@
 <ul>
   <li><b>Serverless first.</b> Lambda, API Gateway, SQS, DynamoDB and EventBridge cost almost nothing when idle and leave no servers to patch.</li>
   <li><b>Stay near the free tier.</b> The only always-on resources are the RDS instance and two small VPC endpoints.</li>
-  <li><b>No NAT gateway.</b> Lambdas in the VPC reach SQS and X-Ray through endpoints, and the Notifications service runs outside the VPC (a NAT gateway would add about $32 a month).</li>
+  <li><b>No NAT gateway.</b> Lambdas in the VPC reach SQS and X-Ray through endpoints, and the Notifications and Chat services run outside the VPC (a NAT gateway would add about $32 a month).</li>
   <li><b>Everything as code, every release reversible.</b> CloudFormation defines the environment, and every release is stored in S3 and ECR so it can be redeployed or rolled back.</li>
 </ul>
 <div class="callout"><b>How the services fit together:</b> CloudFront serves the portals from S3 and forwards <code>/api/*</code> to API Gateway → Lambda. Lambdas use RDS SQL Server (one database each), send events through SQS, and the Notifications Lambdas keep their data in DynamoDB. ECS Fargate runs the batch jobs on EventBridge Scheduler. Secrets Manager and IAM secure access, and CloudWatch Logs and X-Ray show what happened.</div>
@@ -66,8 +66,8 @@
   <tr><td class="svc">S3</td><td>3 portal buckets + 1 release artifacts bucket</td><td>Portal files; every release's Lambda zips, portal builds, SQL scripts and stack template</td><td>Cheapest hosting for static files. The portal buckets are private and readable only through CloudFront. Keeping each release for 180 days is what makes rollback fast.</td></tr>
 
   <tr class="layer"><td colspan="4">API and compute</td></tr>
-  <tr><td class="svc">API Gateway (HTTP API)</td><td>1 API, 5 routes</td><td>One entry point routing <code>/api/{service}/*</code> to the right Lambda</td><td>The cheaper, simpler API Gateway type, with throttling built in and no load balancer to run.</td></tr>
-  <tr><td class="svc">Lambda</td><td>10 functions (.NET 10): 5 APIs + 5 event consumers</td><td>The Auth, KYC, Cash, Fund Orders and Notifications microservices, and the code that handles events from SQS</td><td>Pay per request, with no servers, and each microservice deploys and scales on its own. Running one package in two modes (API or events) keeps the code in one place.</td></tr>
+  <tr><td class="svc">API Gateway (HTTP API)</td><td>1 API, 6 routes</td><td>One entry point routing <code>/api/{service}/*</code> to the right Lambda</td><td>The cheaper, simpler API Gateway type, with throttling built in and no load balancer to run.</td></tr>
+  <tr><td class="svc">Lambda</td><td>11 functions (.NET 10): 6 APIs + 5 event consumers</td><td>The Auth, KYC, Cash, Fund Orders and Notifications microservices, and the code that handles events from SQS</td><td>Pay per request, with no servers, and each microservice deploys and scales on its own. Running one package in two modes (API or events) keeps the code in one place.</td></tr>
   <tr><td class="svc">ECS Fargate</td><td>Cluster with 4 task definitions</td><td>The 3 batch jobs (ANB deposits, ANB withdrawals, APX sync) and the database-deploy task</td><td>Work that can run longer than a Lambda allows, with no servers. One container image serves all three jobs.</td></tr>
   <tr><td class="svc">ECR</td><td>2 repositories</td><td>The jobs image and the database-deploy image</td><td>Private image storage next to ECS. Immutable tags mean a release id always points to the same image, and the last 30 images are kept.</td></tr>
   <tr><td class="svc">EventBridge Scheduler</td><td>7 schedules</td><td>Starts the 3 batch jobs; re-sends unsent events and handles overdue order-saga steps every 5 minutes</td><td>A managed scheduler: no cron server, retries built in, free at this volume.</td></tr>
@@ -75,18 +75,21 @@
   <tr class="layer"><td colspan="4">Messaging and data</td></tr>
   <tr><td class="svc">SQS</td><td>5 queues + 5 dead-letter queues</td><td>Events between services, order-saga commands and replies, and the SMS requests</td><td>Reliable delivery with retries. A message that fails 5 times lands in a dead-letter queue instead of being lost. Queues are encrypted at rest.</td></tr>
   <tr><td class="svc">RDS for SQL Server</td><td>1 instance (Express, db.t3.micro), 4 databases</td><td>OmsAuth, OmsKyc, OmsCash and OmsOrders, each with its own login</td><td>Matches the .NET and EF Core stack and fits the free tier. One database per service lets any of them move to its own instance later with only a connection-string change.</td></tr>
-  <tr><td class="svc">DynamoDB</td><td>1 table (on-demand, TTL)</td><td>Notifications data: customer mobile numbers, the masked SMS log and processed message ids</td><td>The Notifications Lambdas run outside the VPC so they can reach an external SMS gateway, and DynamoDB needs no VPC. On-demand pricing costs almost nothing at low volume.</td></tr>
+  <tr><td class="svc">DynamoDB</td><td>2 tables (on-demand, TTL): notify and chat</td><td>Notifications data (mobile numbers, the masked SMS log, processed message ids) and chat data (conversations, rate limits, handoff requests)</td><td>The Notifications Lambdas run outside the VPC so they can reach an external SMS gateway, and DynamoDB needs no VPC. On-demand pricing costs almost nothing at low volume.</td></tr>
 
   <tr class="layer"><td colspan="4">Networking and security</td></tr>
   <tr><td class="svc">VPC + security groups</td><td>Default VPC, 4 security groups</td><td>The database accepts connections only from the Lambdas and ECS tasks; the endpoints accept HTTPS only from them</td><td>Keeps RDS private. Nothing needs a custom network for this environment.</td></tr>
   <tr><td class="svc">VPC endpoints (PrivateLink)</td><td>2 interface endpoints (SQS, X-Ray)</td><td>Lets the Lambdas in the VPC send messages to SQS and traces to X-Ray</td><td>Replaces a NAT gateway: about $7 a month each, against about $32 a month for a NAT gateway.</td></tr>
   <tr><td class="svc">Secrets Manager</td><td>9 secrets</td><td>Database master login, 4 service-login passwords, the token signing key, 2 tenant admin logins, and the SMS gateway credentials (placeholder)</td><td>Passwords are generated and stored in AWS, never in GitHub or templates, and read by Lambdas and ECS at runtime.</td></tr>
-  <tr><td class="svc">IAM</td><td>5 roles in the stack, plus the CloudFormation role and the GitHub deploy role; 1 OIDC provider</td><td>Least-privilege roles for the Lambdas, jobs, scheduler and Notifications; GitHub's trust to deploy</td><td>Each component gets only what it needs. The OIDC trust lets GitHub Actions deploy with short-lived credentials, with no stored AWS keys.</td></tr>
+  <tr><td class="svc">IAM</td><td>6 roles in the stack, plus the CloudFormation role and the GitHub deploy role; 1 OIDC provider</td><td>Least-privilege roles for the Lambdas, jobs, scheduler and Notifications; GitHub's trust to deploy</td><td>Each component gets only what it needs. The OIDC trust lets GitHub Actions deploy with short-lived credentials, with no stored AWS keys.</td></tr>
   <tr><td class="svc">KMS <span class="small">(AWS-managed keys)</span></td><td>Implicit; no customer-managed keys</td><td>Encryption at rest for Secrets Manager, DynamoDB and, through SQS-managed encryption, the queues</td><td>The default keys protect the data at no cost and with no key management. A customer-managed key is a later option for a regulated client.</td></tr>
+
+  <tr class="layer"><td colspan="4">Customer assistant</td></tr>
+  <tr><td class="svc">Amazon Bedrock</td><td>Claude through the Converse API (default: simulated) plus 1 guardrail with a published version</td><td>Generates the chatbot's answers and calls the customer's own read-only lookups</td><td>Managed models with no servers or GPUs, pay per token, and access is controlled with IAM. The guardrail denies personal investment advice and masks personal data on every turn.</td></tr>
 
   <tr class="layer"><td colspan="4">Delivery and observability</td></tr>
   <tr><td class="svc">CloudFormation</td><td>2 stacks: bootstrap and application</td><td>Creates and updates every resource; the template is generated by <code>infra/gen_stack.py</code> and staged in S3</td><td>The whole environment is code. A failed update rolls itself back, and parameters (release ids) make deployments and rollbacks repeatable.</td></tr>
-  <tr><td class="svc">CloudWatch Logs</td><td>11 log groups, kept 14 days</td><td>Logs from the 10 Lambdas and the ECS tasks</td><td>Built in with Lambda and ECS, and enough for troubleshooting. There are no alarms yet (see section 4).</td></tr>
+  <tr><td class="svc">CloudWatch Logs</td><td>12 log groups, kept 14 days</td><td>Logs from the 11 Lambdas and the ECS tasks</td><td>Built in with Lambda and ECS, and enough for troubleshooting. There are no alarms yet (see section 4).</td></tr>
   <tr><td class="svc">X-Ray</td><td>1 sampling rule, 2 groups (one per tenant)</td><td>Distributed traces across the services, SQL, SQS and DynamoDB</td><td>Shows one request across Orders, Cash and Notifications, and can be filtered by tenant or order number. The services use OpenTelemetry, because the X-Ray SDKs are in maintenance mode.</td></tr>
 </table>
 
@@ -94,7 +97,8 @@
 <table>
   <tr><th style="width:24%">Package</th><th>AWS services</th></tr>
   <tr><td><b>Portals</b> (3 Angular builds)</td><td><span class="tag">S3</span> <span class="tag">CloudFront</span> <span class="tag">CloudFront Functions</span></td></tr>
-  <tr><td><b>Microservices</b> (5)</td><td><span class="tag">API Gateway</span> <span class="tag">Lambda</span> <span class="tag">RDS SQL Server</span> <span class="tag">DynamoDB (Notifications)</span> <span class="tag">SQS</span> <span class="tag">Secrets Manager</span> <span class="tag">VPC endpoints</span> <span class="tag">X-Ray</span> <span class="tag">CloudWatch Logs</span></td></tr>
+  <tr><td><b>Microservices</b> (5, plus the chatbot below)</td><td><span class="tag">API Gateway</span> <span class="tag">Lambda</span> <span class="tag">RDS SQL Server</span> <span class="tag">DynamoDB (Notifications)</span> <span class="tag">SQS</span> <span class="tag">Secrets Manager</span> <span class="tag">VPC endpoints</span> <span class="tag">X-Ray</span> <span class="tag">CloudWatch Logs</span></td></tr>
+  <tr><td><b>Customer chatbot</b></td><td><span class="tag">API Gateway</span> <span class="tag">Lambda (outside VPC)</span> <span class="tag">DynamoDB</span> <span class="tag">Amazon Bedrock + Guardrail</span> <span class="tag">X-Ray</span> <span class="tag">CloudWatch Logs</span></td></tr>
   <tr><td><b>Batch jobs</b> (3)</td><td><span class="tag">ECS Fargate</span> <span class="tag">ECR</span> <span class="tag">EventBridge Scheduler</span> <span class="tag">RDS</span> <span class="tag">SQS</span> <span class="tag">Secrets Manager</span> <span class="tag">X-Ray</span></td></tr>
   <tr><td><b>Database package</b></td><td><span class="tag">ECS Fargate</span> <span class="tag">ECR</span> <span class="tag">RDS (snapshot before each deploy)</span> <span class="tag">Secrets Manager</span></td></tr>
   <tr><td><b>Release pipeline</b></td><td><span class="tag">IAM OIDC</span> <span class="tag">S3 artifacts</span> <span class="tag">ECR</span> <span class="tag">CloudFormation</span> <span class="tag">CloudFront (invalidations)</span></td></tr>
@@ -104,7 +108,7 @@
 <table>
   <tr><th style="width:24%">Not used</th><th>Why</th></tr>
   <tr><td>Application Load Balancer</td><td>API Gateway already routes requests to the Lambdas. An ALB would only make sense if the APIs ran as ECS services.</td></tr>
-  <tr><td>NAT gateway</td><td>The SQS and X-Ray endpoints, plus running Notifications outside the VPC, avoid the cost.</td></tr>
+  <tr><td>NAT gateway</td><td>The SQS and X-Ray endpoints, plus running Notifications and Chat outside the VPC, avoid the cost.</td></tr>
   <tr><td>Multi-AZ RDS</td><td>SQL Server Express doesn't support it. It would need Standard or Enterprise edition, which is a production step.</td></tr>
   <tr><td>Kubernetes / EKS</td><td>ECS Fargate covers the container work without a control plane to pay for.</td></tr>
   <tr><td>Shield Advanced</td><td>About $3,000 a month; the free Shield Standard on CloudFront is enough here.</td></tr>
@@ -123,6 +127,7 @@
   <tr><td>RDS db.t3.micro SQL Server Express</td><td>Covered by the free tier or free-plan credits; the main fixed cost afterwards</td></tr>
   <tr><td>SQS and X-Ray VPC endpoints</td><td>About $7 a month each</td></tr>
   <tr><td>Secrets Manager (9 secrets)</td><td>About $3.60 a month</td></tr>
+  <tr><td>Amazon Bedrock (chatbot, once switched on)</td><td>Pay per token (small for short chats); only used when <code>ChatProvider=Bedrock</code>. Check current pricing</td></tr>
   <tr><td>Fargate batch jobs</td><td>About $2 a month at the default schedules</td></tr>
   <tr><td>Lambda, API Gateway, SQS, DynamoDB, CloudFront, S3, ECR, EventBridge, X-Ray, CloudWatch Logs</td><td>Within the free tier at this volume</td></tr>
 </table>

@@ -18,5 +18,9 @@
   "/api/notify": {
     "target": "http://localhost:5105",
     "secure": false
+  },
+  "/api/chat": {
+    "target": "http://localhost:5106",
+    "secure": false
   }
 }

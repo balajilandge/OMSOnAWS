@@ -5,7 +5,7 @@ import { APP_CONFIG } from './config';
 import {
   AuthResponse, BackOfficeDashboard, CashAccount, CashRequest, CashRequestStatus, CashRequestType, CustomerSummary, Fund,
   FundOrder, FundOrderStatus, FundUpsert, JobRun, KycApplication, KycApplicationStatus, KycSubmission, MyCash, MyKyc,
-  LoginResult, MfaChallenge, OrderSaga, PlaceOrder, Portfolio, Register, SmsLogEntry, User,
+  ChatReply, ChatTicket, LoginResult, MfaChallenge, OrderSaga, PlaceOrder, Portfolio, Register, SmsLogEntry, User,
 } from './models';
 
 type KycCustomer = Omit<CustomerSummary, 'accountNumber' | 'cashBalance' | 'cashAvailable'>;
@@ -38,6 +38,16 @@ export class ApiService {
   login(email: string, password: string) { return this.http.post<LoginResult>(`${this.base}/auth/login`, { email, password }); }
   verifyOtp(challengeId: string, code: string) { return this.http.post<LoginResult>(`${this.base}/auth/login/verify`, { challengeId, code }); }
   resendOtp(challengeId: string) { return this.http.post<MfaChallenge>(`${this.base}/auth/login/resend`, { challengeId }); }
+
+  // ---- Chat service (customer assistant) ----
+  chatSend(message: string, conversationId: string | null) {
+    return this.http.post<ChatReply>(`${this.base}/chat/messages`, { conversationId, message });
+  }
+  /** "Talk to a person": raises a request for an adviser with the conversation attached. */
+  chatHandoff(conversationId: string | null, note: string | null) {
+    return this.http.post<{ reference: string; createdAt: string }>(`${this.base}/chat/handoff`, { conversationId, note });
+  }
+  chatTickets() { return this.http.get<ChatTicket[]>(`${this.base}/chat/admin/tickets`); }
 
   // ---- Notifications service ----
   smsLog(take = 100) { return this.http.get<SmsLogEntry[]>(`${this.base}/notify/messages`, { params: this.params({ take }) }); }

@@ -79,7 +79,7 @@ jobs:
       - name: Build Lambda packages
         run: |
           mkdir -p out/lambda
-          for svc in Auth Kyc Cash Orders Notify; do
+          for svc in Auth Kyc Cash Orders Notify Chat; do
             name=$(echo "$svc" | tr '[:upper:]' '[:lower:]')
             dotnet publish "api/Oms.$svc.Api" -c Release -r linux-x64 --self-contained false -o "out/build/$name"
             (cd "out/build/$name" && zip -qr "../../lambda/$name.zip" .)
@@ -125,7 +125,7 @@ jobs:
           R=${{ steps.id.outputs.release }}
           cat > out/manifest.json <<EOF
           { "release": "$R", "commit": "$GITHUB_SHA", "builtAt": "$(date -u +%FT%TZ)", "run": "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID",
-            "lambda": ["auth","kyc","cash","orders","notify"], "web": ["onboarding","customer","backoffice"],
+            "lambda": ["auth","kyc","cash","orders","notify","chat"], "web": ["onboarding","customer","backoffice"],
             "images": ["$STACK_NAME/jobs:$R","$STACK_NAME/db-deploy:$R"] }
           EOF
           aws s3 cp out/lambda "s3://$ARTIFACTS_BUCKET/releases/$R/lambda/" --recursive

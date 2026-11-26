@@ -69,6 +69,7 @@ td.low { color: var(--danger); font-weight: 600; }
 .status-cancelled { background: #f3f4f6; color: #4b5563; }
 .status-awaitingcash, .status-reservingcash, .status-awaitingexecution, .status-capturingcash, .status-creditingcash, .status-releasingcash { background: #e0f2fe; color: #075985; }
 .status-compensated { background: #fde68a; color: #92400e; }
+.status-open { background: #fef3c7; color: #92400e; }
 .status-simulated, .status-sent { background: #dcfce7; color: #166534; }
 .status-skipped { background: #f3f4f6; color: #4b5563; }
 .status-needsattention { background: #fecaca; color: #7f1d1d; font-weight: 700; }
@@ -123,3 +124,17 @@ dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: .4rem 1rem; 
 tr.selected td { background: #eff6ff; }
 
 .release-tag { text-align: center; color: var(--muted); font-size: .75rem; padding: 1rem 0 1.5rem; }
+
+/* Customer chat assistant */
+.chat-fab { position: fixed; right: 1.25rem; bottom: 2.5rem; z-index: 50; border: none; border-radius: 999px; padding: .8rem 1.3rem; font-weight: 600;
+  background: var(--tenant-accent, var(--primary)); color: #fff; box-shadow: 0 4px 14px rgba(0,0,0,.25); cursor: pointer; }
+.chat-panel { position: fixed; right: 1.25rem; bottom: 2.5rem; z-index: 50; width: min(380px, calc(100vw - 2rem)); height: min(560px, calc(100vh - 6rem));
+  display: flex; flex-direction: column; background: var(--card, #fff); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 8px 28px rgba(0,0,0,.25); overflow: hidden;
+  header { display: flex; justify-content: space-between; align-items: center; padding: .6rem .9rem; color: #fff; background: var(--tenant-accent, var(--primary)); .btn { color: #fff; } }
+  .chat-log { flex: 1; overflow-y: auto; padding: .75rem; display: flex; flex-direction: column; gap: .5rem; }
+  .bubble { max-width: 85%; align-self: flex-start; background: #f1f5f9; border-radius: 12px; padding: .45rem .7rem; .text { white-space: pre-wrap; } .when { font-size: .7rem; color: #64748b; margin-top: .15rem; } }
+  .bubble.me { align-self: flex-end; background: var(--tenant-accent, var(--primary)); color: #fff; .when { color: #e2e8f0; } }
+  .chips { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .4rem; }
+  .chat-input { display: flex; gap: .4rem; padding: .6rem; border-top: 1px solid var(--border); input { flex: 1; } }
+  footer { display: flex; justify-content: space-between; padding: 0 .6rem .5rem; }
+}

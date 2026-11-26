@@ -112,9 +112,13 @@
     <ellipse cx="680" cy="180" rx="110" ry="16" fill="#fef3c7" stroke="#b45309"/><text x="680" y="184" text-anchor="middle">UC-18 Price &amp; execute (APX)</text>
     <ellipse cx="680" cy="220" rx="110" ry="16" fill="#fce7f3" stroke="#be185d"/><text x="680" y="224" text-anchor="middle">UC-19 Deliver events</text>
 
-    <text x="560" y="300" font-weight="700" fill="#166534">Operations</text>
-    <ellipse cx="680" cy="330" rx="110" ry="16" fill="#e8f5e9" stroke="#15803d"/><text x="680" y="334" text-anchor="middle">UC-20 Release &amp; roll back</text>
-    <ellipse cx="680" cy="370" rx="110" ry="16" fill="#e8f5e9" stroke="#15803d"/><text x="680" y="374" text-anchor="middle">UC-21 Onboard a tenant</text>
+    <text x="560" y="262" font-weight="700" fill="#047857">Customer assistant</text>
+    <ellipse cx="680" cy="285" rx="110" ry="16" fill="#ecfdf5" stroke="#047857"/><text x="680" y="289" text-anchor="middle">UC-23 Ask the assistant</text>
+    <ellipse cx="680" cy="321" rx="110" ry="16" fill="#ecfdf5" stroke="#047857"/><text x="680" y="325" text-anchor="middle">UC-24 Talk to a person</text>
+
+    <text x="560" y="352" font-weight="700" fill="#166534">Operations</text>
+    <ellipse cx="680" cy="380" rx="110" ry="16" fill="#e8f5e9" stroke="#15803d"/><text x="680" y="384" text-anchor="middle">UC-20 Release &amp; roll back</text>
+    <ellipse cx="680" cy="418" rx="110" ry="16" fill="#e8f5e9" stroke="#15803d"/><text x="680" y="422" text-anchor="middle">UC-21 Onboard a tenant</text>
   </g>
   <g stroke="#64748b" stroke-width="1.1">
     <line x1="80" y1="110" x2="150" y2="90"/><line x1="80" y1="118" x2="150" y2="122"/><line x1="80" y1="125" x2="150" y2="158"/><line x1="80" y1="130" x2="150" y2="192"/>
@@ -151,6 +155,8 @@
   <tr><td class="uc">UC-18</td><td>Price and execute orders (APX)</td><td>Scheduler</td><td>Hourly, for each tenant: loads new NAVs (simulated ±1%), executes pending orders and updates holdings. The saga then sends <i>CaptureCash</i> (buy) or <i>CreditCash</i> (sell). If settlement fails, it compensates: the execution is undone and the order marked Failed.</td><td><span class="tag t-job">ECS apx-sync</span> <span class="tag t-db">OmsOrders</span> <span class="tag t-msg">CaptureCash / CreditCash → Cash</span></td></tr>
   <tr><td class="uc">UC-19</td><td>Deliver integration events</td><td>System</td><td>Events and saga commands are saved with each change, then sent to the subscribers' SQS queues. Each events Lambda applies a message once; failures retry, then go to the dead-letter queue. A 5-minute sweep re-sends anything left unsent and handles overdue saga steps (re-send, then reject or flag NeedsAttention).</td><td><span class="tag t-db">outbox</span> <span class="tag t-msg">SQS + endpoint</span> <span class="tag t-api">events Lambdas</span> <span class="tag t-job">sweep schedule</span></td></tr>
   <tr><td class="uc">UC-22</td><td>Receive order SMS</td><td>Customer</td><td>When an order's saga finishes, the customer gets an SMS: confirmed (units, NAV, amount), rejected (with the reason), or failed and reversed. A customer's own cancellation sends none.</td><td><span class="tag t-api">Orders saga</span> <span class="tag t-msg">OrderOutcome → Notify</span> <span class="tag t-db">DynamoDB</span> <span class="tag t-ops">SMS gateway (placeholder)</span></td></tr>
+  <tr><td class="uc">UC-23</td><td>Ask the assistant</td><td>Customer</td><td>Opens the chat button in the customer portal and asks about their balance, orders, portfolio, KYC status or fund prices, or how deposits, withdrawals and orders work. The assistant looks things up with the customer's own token (read-only) and answers from a per-tenant FAQ. Personal data is masked; advice questions ("which fund should I buy?") are declined.</td><td><span class="tag t-web">Customer</span> <span class="tag t-api">Chat API</span> <span class="tag t-ops">Bedrock / simulated</span> <span class="tag t-api">Cash / Orders / KYC APIs</span> <span class="tag t-db">DynamoDB</span></td></tr>
+  <tr><td class="uc">UC-24</td><td>Talk to a person</td><td>Customer, Back office</td><td>The customer chooses "Talk to a person" (or the assistant offers it). A request with the recent conversation is raised; back-office staff see it under Chat requests, for their own tenant, and contact the customer.</td><td><span class="tag t-web">Customer</span> <span class="tag t-api">Chat API</span> <span class="tag t-db">DynamoDB</span> <span class="tag t-web">Back office</span></td></tr>
   <tr><td class="uc">UC-20</td><td>Release and roll back</td><td>DevOps</td><td>A push to main builds, snapshots the database, migrates, switches the apps, publishes the portals per tenant and runs the smoke test. If anything fails, the previous release comes back automatically. A manual rollback redeploys any earlier release.</td><td><span class="tag t-ops">GitHub Actions</span> <span class="tag t-ops">S3/ECR artifacts</span> <span class="tag t-ops">CloudFormation</span> <span class="tag t-job">ECS db-deploy</span></td></tr>
   <tr><td class="uc">UC-21</td><td>Onboard a new tenant</td><td>DevOps</td><td>Add the tenant code, its CloudFront distributions and admin secret, its funds and branding; then deploy.</td><td><span class="tag t-ops">code + stack generator</span> <span class="tag t-ops">pipeline</span></td></tr>
 </table>
@@ -197,6 +203,8 @@
   <tr><td><b>Cash Management service</b><br><span class="small">.NET 10</span></td><td>cash.zip</td><td>Lambda <code>omsonaws-cash</code> (<code>/api/cash/*</code>); <code>omsonaws-cash-events</code> ← SQS</td><td>Accounts, ledger, deposits and withdrawals; saga participant: hold, debit, credit and release, each idempotent per order</td><td>05, 06, 08, 10, 11, 13, 18</td></tr>
   <tr><td><b>Fund Order Management service</b><br><span class="small">.NET 10</span></td><td>orders.zip</td><td>Lambda <code>omsonaws-orders</code> (<code>/api/orders/*</code>); <code>omsonaws-orders-events</code> ← SQS</td><td>Funds and NAVs, orders, holdings, portfolio, dashboard; <b>order saga orchestrator</b> (state, steps, timeouts, compensation)</td><td>07–11, 13, 14</td></tr>
   <tr><td><b>Notifications service</b><br><span class="small">.NET 10</span></td><td>notify.zip</td><td>Lambda <code>omsonaws-notify</code> (<code>/api/notify/*</code>) and <code>omsonaws-notify-events</code> ← SQS, both <b>outside the VPC</b>; DynamoDB <code>omsonaws-notify</code></td><td>Sends SMS through <code>ISmsGateway</code> (simulated placeholder); customer contacts; masked SMS log</td><td>01, 04, 15, 22</td></tr>
+  <tr><td><b>Chat service</b><br><span class="small">.NET 10</span></td><td>chat.zip</td><td>Lambda <code>omsonaws-chat</code> (<code>/api/chat/*</code>) <b>outside the VPC</b>; DynamoDB <code>omsonaws-chat</code></td><td>Customer assistant: lookups with the customer's token, FAQ, safety rules, handoff requests</td><td>23, 24</td></tr>
+  <tr><td><b>Amazon Bedrock</b></td><td>(managed)</td><td>Claude via the Converse API plus a guardrail; used when <code>ChatProvider=Bedrock</code></td><td>Generates the assistant's answers; the guardrail denies personal investment advice and masks personal data</td><td>23</td></tr>
   <tr><td><b>External SMS gateway</b></td><td>(placeholder)</td><td>Provider to be chosen; secret <code>omsonaws/sms-gateway</code></td><td>Delivers the SMS. <code>HttpSmsGateway</code> holds the integration TODOs.</td><td>01, 04, 22</td></tr>
   <tr><td><b>ANB Cash Deposit job</b></td><td>jobs image</td><td>ECS Fargate task <code>omsonaws-anb-cash-deposit</code>; Scheduler every 30 min</td><td>Credits matched deposits (every tenant)</td><td>16</td></tr>
   <tr><td><b>ANB Withdrawals job</b></td><td>jobs image</td><td>ECS Fargate task <code>omsonaws-anb-withdrawals</code>; Scheduler every 30 min</td><td>Pays withdrawals (every tenant)</td><td>17</td></tr>
@@ -211,27 +219,29 @@
 
 <h2>4. Use case × component matrix</h2>
 <table class="matrix">
-  <tr><th style="width:24%">Use case</th><th>Onboard.</th><th>Customer</th><th>Back off.</th><th>Auth</th><th>KYC</th><th>Cash</th><th>Orders</th><th>Jobs</th><th>SQS</th><th>Notify</th></tr>
-  <tr><td>UC-01 Register</td><td class="dot">●</td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td class="dot">●</td></tr>
-  <tr><td>UC-02 Submit KYC</td><td class="dot">●</td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td></td></tr>
-  <tr><td>UC-03 Track status</td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td></td><td></td><td></td><td></td><td></td></tr>
-  <tr><td>UC-04 Sign in</td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td></td><td></td><td></td><td></td><td></td><td class="dot">●</td></tr>
-  <tr><td>UC-05 Notify deposit</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td></td><td></td><td></td><td></td></tr>
-  <tr><td>UC-06 Withdraw</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td></td><td></td><td></td><td></td></tr>
-  <tr><td>UC-07 Browse funds</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td></td><td class="dot">●</td><td></td><td></td><td></td></tr>
-  <tr><td>UC-08 Buy fund</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td></td><td class="dot">●</td><td></td></tr>
-  <tr><td>UC-09 Sell fund</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td></td><td class="dot">●</td><td></td><td></td><td></td></tr>
-  <tr><td>UC-10 Cancel order</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td></td><td class="dot">●</td><td></td></tr>
-  <tr><td>UC-11 Portfolio and cash</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td></td><td></td><td></td></tr>
-  <tr><td>UC-12 Review KYC</td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td></td><td class="dot">●</td><td></td></tr>
-  <tr><td>UC-13 Monitor</td><td></td><td></td><td class="dot">●</td><td></td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td></td><td></td><td></td></tr>
-  <tr><td>UC-14 Funds and NAV</td><td></td><td></td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td></td><td></td><td></td></tr>
-  <tr><td>UC-15 Staff users</td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td></td><td></td><td></td><td></td><td></td><td class="dot">●</td></tr>
-  <tr><td>UC-16 Credit deposits</td><td></td><td></td><td></td><td></td><td></td><td class="dot">●</td><td></td><td class="dot">●</td><td></td><td></td></tr>
-  <tr><td>UC-17 Pay withdrawals</td><td></td><td></td><td></td><td></td><td></td><td class="dot">●</td><td></td><td class="dot">●</td><td></td><td></td></tr>
-  <tr><td>UC-18 Price and execute</td><td></td><td></td><td></td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td></tr>
-  <tr><td>UC-19 Deliver events</td><td></td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td></td><td class="dot">●</td><td class="dot">●</td></tr>
-  <tr><td>UC-22 Order SMS</td><td></td><td></td><td></td><td></td><td></td><td></td><td class="dot">●</td><td></td><td class="dot">●</td><td class="dot">●</td></tr>
+  <tr><th style="width:24%">Use case</th><th>Onboard.</th><th>Customer</th><th>Back off.</th><th>Auth</th><th>KYC</th><th>Cash</th><th>Orders</th><th>Jobs</th><th>SQS</th><th>Notify</th><th>Chat</th></tr>
+  <tr><td>UC-01 Register</td><td class="dot">●</td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td></td></tr>
+  <tr><td>UC-02 Submit KYC</td><td class="dot">●</td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td></td><td></td></tr>
+  <tr><td>UC-03 Track status</td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+  <tr><td>UC-04 Sign in</td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td></td><td></td><td></td><td></td><td></td><td class="dot">●</td><td></td></tr>
+  <tr><td>UC-05 Notify deposit</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td></td><td></td><td></td><td></td><td></td></tr>
+  <tr><td>UC-06 Withdraw</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td></td><td></td><td></td><td></td><td></td></tr>
+  <tr><td>UC-07 Browse funds</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td></td><td class="dot">●</td><td></td><td></td><td></td><td></td></tr>
+  <tr><td>UC-08 Buy fund</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td></td><td class="dot">●</td><td></td><td></td></tr>
+  <tr><td>UC-09 Sell fund</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td></td><td class="dot">●</td><td></td><td></td><td></td><td></td></tr>
+  <tr><td>UC-10 Cancel order</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td></td><td class="dot">●</td><td></td><td></td></tr>
+  <tr><td>UC-11 Portfolio and cash</td><td></td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td></td><td></td><td></td><td></td></tr>
+  <tr><td>UC-12 Review KYC</td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td></td><td class="dot">●</td><td></td><td></td></tr>
+  <tr><td>UC-13 Monitor</td><td></td><td></td><td class="dot">●</td><td></td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td></td><td></td><td></td><td></td></tr>
+  <tr><td>UC-14 Funds and NAV</td><td></td><td></td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td><td></td><td></td><td></td><td></td></tr>
+  <tr><td>UC-15 Staff users</td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td></td><td></td><td></td><td></td><td></td><td class="dot">●</td><td></td></tr>
+  <tr><td>UC-16 Credit deposits</td><td></td><td></td><td></td><td></td><td></td><td class="dot">●</td><td></td><td class="dot">●</td><td></td><td></td><td></td></tr>
+  <tr><td>UC-17 Pay withdrawals</td><td></td><td></td><td></td><td></td><td></td><td class="dot">●</td><td></td><td class="dot">●</td><td></td><td></td><td></td></tr>
+  <tr><td>UC-18 Price and execute</td><td></td><td></td><td></td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td></td></tr>
+  <tr><td>UC-19 Deliver events</td><td></td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td></td><td class="dot">●</td><td class="dot">●</td><td></td></tr>
+  <tr><td>UC-22 Order SMS</td><td></td><td></td><td></td><td></td><td></td><td></td><td class="dot">●</td><td></td><td class="dot">●</td><td class="dot">●</td><td></td></tr>
+  <tr><td>UC-23 Ask the assistant</td><td></td><td class="dot">●</td><td></td><td></td><td class="dot">●</td><td class="dot">●</td><td class="dot">●</td><td></td><td></td><td></td><td class="dot">●</td></tr>
+  <tr><td>UC-24 Talk to a person</td><td></td><td class="dot">●</td><td class="dot">●</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td class="dot">●</td></tr>
 </table>
 
 <h2>5. Tenant endpoints</h2>

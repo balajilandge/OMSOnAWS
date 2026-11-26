@@ -57,6 +57,7 @@
   <li>four .NET 10 microservices on AWS Lambda, each with its own database;</li>
   <li>integration events between the services over Amazon SQS, with an orchestrated saga for the order cash steps;</li>
   <li>a Notifications service for SMS (sign-in codes and order confirmations), with the external SMS gateway as a placeholder;</li>
+  <li>a customer chatbot (Chat service) that answers from the customer's own data and never gives investment advice, using Amazon Bedrock once switched on;</li>
   <li>three batch jobs on ECS Fargate;</li>
   <li>a SQL Server database package.</li>
 </ul>
@@ -84,6 +85,7 @@
   <tr><td><b>Orders uses Cash through a saga</b> (balance check and debit)</td><td>Fund Orders orchestrates every cash step as commands to the Cash service (reserve, debit, credit, release), with replies, compensation, timeouts and a per-order step log.</td></tr>
   <tr><td><b>Sign-in MFA by SMS</b></td><td>Customers and back-office users enter a 6-digit code sent to their verified mobile number. Mobile numbers are verified at registration.</td></tr>
   <tr><td><b>Order confirmation SMS</b> (gateway as placeholder)</td><td>Each order sends an SMS when its saga finishes: confirmed, rejected or failed. The SMS gateway call is a placeholder (<i>simulated</i>) behind an interface, ready for a real provider.</td></tr>
+  <tr><td><b>Customer chatbot</b> (Amazon Bedrock)</td><td>A chat assistant in the customer portal: balances, orders, portfolio, KYC status and how-to answers, from the customer's own data. It never gives personal investment advice, masks personal data, and can hand over to a person. The model is simulated until Bedrock is switched on.</td></tr>
   <tr><td><b>Tracing with AWS X-Ray</b> (all microservices)</td><td>OpenTelemetry instrumentation in every service, event consumer and batch job, exported to X-Ray. A request is followed across services, SQS, SQL Server and DynamoDB, and can be filtered by tenant.</td></tr>
   <tr><td><b>SaaS multi-tenancy</b> (ALC and ARC)</td><td>A tenant id on every row, with automatic filters. The tenant comes from the portal URL and is confirmed by the login token. Each tenant has its own branding, admin and funds.</td></tr>
   <tr><td>Rollback plan</td><td>Immutable releases, automatic rollback on a failed smoke test, manual redeploy of any earlier release, and a database snapshot before every migration</td></tr>
@@ -100,14 +102,15 @@
   <tr><th style="width:26%">Component</th><th>Purpose</th></tr>
   <tr><td>CloudFront (×6) + S3 (×3)</td><td>One distribution per portal per tenant, all serving the same bucket and build. A CloudFront function serves <code>config.&lt;tenant&gt;.json</code> as <code>/config.json</code> and rewrites portal routes to the app. The <code>/api/*</code> route goes to API Gateway with the tenant header attached.</td></tr>
   <tr><td>API Gateway HTTP API</td><td><code>ANY /api/{svc}/{proxy+}</code>, one route per service. Swagger UI at <code>/api/{svc}/swagger</code>.</td></tr>
-  <tr><td>Lambda (×8, dotnet10)</td><td>The 4 HTTP APIs plus 4 events consumers (the same package with <code>OMS_LAMBDA_MODE=events</code>), all in the default VPC.</td></tr>
+  <tr><td>Lambda (×11, dotnet10)</td><td>6 HTTP APIs (Auth, KYC, Cash, Orders in the default VPC; Notifications and Chat outside it) plus 5 events consumers (the same package with <code>OMS_LAMBDA_MODE=events</code>).</td></tr>
   <tr><td>Notifications (Lambda ×2) + DynamoDB</td><td>The SMS service, running outside the VPC so it can reach an external gateway. Its DynamoDB table <code>omsonaws-notify</code> holds customer contacts, the masked SMS log and processed message ids. The gateway credentials secret <code>omsonaws/sms-gateway</code> is a placeholder.</td></tr>
   <tr><td>Amazon SQS</td><td>One queue per consuming service plus a dead-letter queue each (after 5 attempts). The Lambdas reach SQS through an interface VPC endpoint, so no NAT gateway is needed.</td></tr>
   <tr><td>RDS SQL Server Express</td><td>db.t3.micro, private. Holds the 4 service databases, each reachable only with its service's login.</td></tr>
   <tr><td>ECS Fargate + EventBridge Scheduler</td><td>Batch jobs (deposits and withdrawals every 30 min, APX sync hourly), the DB-deploy task, and an outbox sweep for each service every 5 minutes.</td></tr>
   <tr><td>Secrets Manager (9)</td><td>DB master login, 4 service-login passwords, the JWT signing key, and a back-office admin for each tenant. Read at runtime; never stored in GitHub.</td></tr>
   <tr><td>S3 artifacts + ECR</td><td>Every release under <code>releases/&lt;id&gt;/</code> for 180 days (the template is staged there too); immutable image tags, last 30 kept.</td></tr>
-  <tr><td>AWS X-Ray</td><td>Traces from all services (Lambda active tracing on all 10 functions), sent through an X-Ray VPC endpoint. A 100% sampling rule covers this internal environment, and the groups <code>omsonaws-alc</code> and <code>omsonaws-arc</code> filter traces by tenant.</td></tr>
+  <tr><td>Chat (Lambda) + DynamoDB + Bedrock</td><td>The chatbot, running outside the VPC so it can call Bedrock and the API. DynamoDB table <code>omsonaws-chat</code> holds conversations (30 days), rate limits and handoff requests. <b>Amazon Bedrock</b> (Claude, Converse API with tools) answers when <code>ChatProvider=Bedrock</code>, with a guardrail that denies personal investment advice and masks personal data.</td></tr>
+  <tr><td>AWS X-Ray</td><td>Traces from all services (Lambda active tracing on all 11 functions), sent through an X-Ray VPC endpoint. A 100% sampling rule covers this internal environment, and the groups <code>omsonaws-alc</code> and <code>omsonaws-arc</code> filter traces by tenant.</td></tr>
   <tr><td>CloudWatch Logs · IAM</td><td>Logs for the 8 Lambdas and the ECS tasks (14 days). The GitHub OIDC deploy role and the CloudFormation execution role.</td></tr>
 </table>
 
@@ -177,6 +180,18 @@
   <tr><td>Test mode</td><td>With the simulated gateway, the stack parameter <code>SmsTestMode</code> returns codes in the API response and shows them in the back-office SMS log, so testers can sign in. It must be <b>off</b> wherever real SMS are sent.</td></tr>
 </table>
 
+<h3>Customer chatbot</h3>
+<table>
+  <tr><th style="width:22%">Topic</th><th>How it works</th></tr>
+  <tr><td>What it does</td><td>The customer portal has a chat button. The assistant answers about the customer's own balance, orders, portfolio, KYC status and fund prices, and explains how deposits, withdrawals and orders work (from a per-tenant FAQ). Answers are short and can be in English or Arabic when Bedrock is on.</td></tr>
+  <tr><td>Own data only</td><td>Five read-only lookups call the same API as the portal, with <b>the customer's own token and tenant</b>. The assistant cannot see anyone else's data and cannot place, change or cancel anything.</td></tr>
+  <tr><td>No investment advice</td><td>Questions like "which fund should I buy?" are refused in code before any model is called; the model prompt and a Bedrock guardrail (a denied topic) repeat the rule. Recommendations stay with the robo advisor, with its suitability checks and customer confirmation.</td></tr>
+  <tr><td>Privacy</td><td>IBANs, long numbers, emails and phone numbers are masked before a message is stored or sent to a model. The guardrail also masks personal data and blocks passwords.</td></tr>
+  <tr><td>Limits</td><td>30 messages per 10 minutes per customer; 1,000 characters per message; conversations kept 30 days.</td></tr>
+  <tr><td>Talk to a person</td><td>Raises a request with the recent conversation attached. Back-office staff see it under Chat requests, for their own tenant only.</td></tr>
+  <tr><td>Model</td><td><b>Simulated</b> by default (rules and the FAQ; nothing leaves AWS). <b>Bedrock</b> (Claude through the Converse API with tool use) is switched on with the stack parameters <code>ChatProvider</code> and <code>ChatModelId</code>, once model access is enabled in the account.</td></tr>
+</table>
+
 <h3>Tracing (AWS X-Ray)</h3>
 <p>The services use <b>OpenTelemetry</b>, because AWS moved the X-Ray SDKs to maintenance mode in February 2026, with end of support in February 2027. The traces go to X-Ray.</p>
 <ul>
@@ -208,6 +223,7 @@
   <tr><td>Cash</td><td>5103</td><td>me; me/deposits; me/withdrawals; requests; admin/accounts, stats, jobs</td></tr>
   <tr><td>Fund orders</td><td>5104</td><td>funds; me (orders, place, cancel); me/portfolio; admin/orders, orders/{id}/saga, dashboard, jobs</td></tr>
   <tr><td>Notifications</td><td>5105</td><td>messages (back office: the tenant's SMS log); consumes CustomerRegistered, CustomerPhoneVerified, SendOtpSms and OrderOutcome</td></tr>
+  <tr><td>Chat</td><td>5106</td><td>messages (customer); conversations/{id}; handoff; admin/tickets (back office)</td></tr>
 </table>
 <p>Back-office screens that need data from several services (dashboard, customers, batch jobs, portfolio) combine those services' calls in the portal; each service only returns its own data. Every service exposes <code>/api/{svc}/health</code>, which reports the release and the tenants.</p>
 <h3>Repository layout</h3>
@@ -283,6 +299,17 @@
       <li>codes and numbers are masked in the SMS log, and each tenant sees only its own SMS</li>
       <li>in the browser, the back office shows the code step and the SMS log</li>
     </ul></td></tr>
+  <tr><td>Local, chatbot</td><td>All passed with the simulated model:
+    <ul>
+      <li>sign-in required, and customer-only: a back-office token or another tenant's token is refused</li>
+      <li>balance, orders, portfolio, funds and KYC status come from the customer's own data (ALC and ARC customers see different balances and only their own funds)</li>
+      <li>FAQ answers name the right tenant; how-to questions get the FAQ and "show my orders" a lookup</li>
+      <li>5 advice questions refused with no lookups, while factual questions are not blocked</li>
+      <li>an IBAN, ID number and email are masked in the stored conversation</li>
+      <li>the handoff request reaches that tenant's back office only, with the conversation and a masked note</li>
+      <li>another tenant can't read a conversation, and too-long, empty and too-fast messages are refused</li>
+      <li>in the browser, the chat button gave the real balance and refused an advice question</li>
+    </ul>The Bedrock path compiles but has not been run, because there is no AWS access from the test machine.</td></tr>
   <tr><td>Local, tracing</td><td>With the exporter in log mode, both test suites passed with tracing on. One buy order (FO000042) produced a single trace: the Orders request and SQL, publish ReserveCash, Cash "process ReserveCash" and SQL, publish CashReserved, then Orders "process CashReserved". The segments carried the tenant, role, order and event type.</td></tr>
   <tr><td>Local, isolation</td><td>Each tenant sees only its own funds, customers, orders and job runs. A token or password from one tenant is refused on the other. Each SQL login reaches only its own database.</td></tr>
   <tr><td>Local, UI</td><td>The ARC back office shows ARC branding; its dashboard, customers and batch-job pages combine data from several services.</td></tr>
@@ -293,6 +320,7 @@
 <ul>
   <li><b>On AWS, still to test:</b> KYC approval, cash, orders and the batch jobs need a back-office sign-in (the admin secrets). Restoring a database snapshot is also untested.</li>
   <li><b>SMS provider:</b> choose the provider, register the sender IDs (AlphaCap, AlRajhiCap) with CST, implement <code>HttpSmsGateway</code> and its delivery receipts, fill in <code>omsonaws/sms-gateway</code>, then set <code>Sms__Provider=Http</code> and <code>SmsTestMode=false</code>. Arabic SMS texts are also still to do.</li>
+  <li><b>Chatbot on Bedrock:</b> enable model access in the account, check the model id, then set <code>ChatProvider=Bedrock</code> and test the guardrail, answers in Arabic and the tool calls. Still to do: a Bedrock Knowledge Base over real fund documents, streaming replies, and a staff view of full conversations for audit.</li>
   <li><b>Clean-up:</b> drop the old <code>AlphaOms</code> database once rolling back to a release before the split is no longer needed.</li>
   <li><b>Enterprise move:</b> move the repo to the enterprise GitHub organisation, then update the OIDC trust and the <code>AWS_ROLE_ARN</code> variable.</li>
   <li><b>Hardening:</b>

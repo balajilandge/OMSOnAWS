@@ -63,6 +63,27 @@ export interface LoginResult {
   mfa: MfaChallenge | null;
 }
 
+/** The assistant's answer. blocked = a personal-advice question the assistant declined. */
+export interface ChatReply {
+  conversationId: string;
+  reply: string;
+  toolsUsed: string[];
+  blocked: boolean;
+  suggestHandoff: boolean;
+  model: string;
+}
+
+export interface ChatTicket {
+  id: string;
+  reference: string;
+  customerId: number;
+  customerName: string;
+  note: string | null;
+  createdAt: string;
+  status: string;
+  transcript: { role: string; text: string; at: string }[];
+}
+
 export interface SmsLogEntry {
   id: string;
   createdAt: string;

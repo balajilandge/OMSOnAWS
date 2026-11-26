@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Lambda handler = assembly name (Oms.Chat.Api); the function runs the ASP.NET Core app via the Lambda runtime. -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Oms.ServiceDefaults\Oms.ServiceDefaults.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AWSSDK.BedrockRuntime" Version="4.1.1" />
+    <PackageReference Include="AWSSDK.DynamoDBv2" Version="4.1.0.3" />
+  </ItemGroup>
+
+</Project>

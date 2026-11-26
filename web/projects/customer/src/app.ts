@@ -1,10 +1,11 @@
 import { Component, inject } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { APP_CONFIG, AuthStore, ReleaseTag } from '@oms/shared';
+import { ChatWidget } from './chat';
 
 @Component({
   selector: 'app-root',
-  imports: [ReleaseTag, RouterOutlet, RouterLink, RouterLinkActive],
+  imports: [ChatWidget, ReleaseTag, RouterOutlet, RouterLink, RouterLinkActive],
   template: `
     <header class="topbar">
       <a class="brand" routerLink="/">{{ tenant.name }} <small>Investor portal</small></a>
@@ -23,6 +24,7 @@ import { APP_CONFIG, AuthStore, ReleaseTag } from '@oms/shared';
     <main class="container">
       <router-outlet />
     </main>
+    <app-chat />
     <oms-release />
   `,
 })

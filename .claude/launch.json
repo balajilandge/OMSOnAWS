@@ -62,6 +62,18 @@
       "port": 5105
     },
     {
+      "name": "oms-chat",
+      "runtimeExecutable": "C:\\Program Files\\dotnet\\dotnet.exe",
+      "runtimeArgs": [
+        "run",
+        "--project",
+        "api\\Oms.Chat.Api",
+        "--launch-profile",
+        "http"
+      ],
+      "port": 5106
+    },
+    {
       "name": "oms-backoffice",
       "runtimeExecutable": "C:\\Program Files\\nodejs\\npm.cmd",
       "runtimeArgs": [
