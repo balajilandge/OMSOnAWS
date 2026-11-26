@@ -1,13 +1,25 @@
 import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
+import { forkJoin, map } from 'rxjs';
 import { APP_CONFIG } from './config';
 import {
-  AuthResponse, BackOfficeDashboard, CashRequest, CashRequestStatus, CashRequestType, CustomerSummary, Fund, FundOrder,
-  FundOrderStatus, FundUpsert, JobRun, KycApplication, KycApplicationStatus, KycSubmission, MyCash, MyKyc, PlaceOrder,
-  Portfolio, Register, User,
+  AuthResponse, BackOfficeDashboard, CashAccount, CashRequest, CashRequestStatus, CashRequestType, CustomerSummary, Fund,
+  FundOrder, FundOrderStatus, FundUpsert, JobRun, KycApplication, KycApplicationStatus, KycSubmission, MyCash, MyKyc,
+  PlaceOrder, Portfolio, Register, User,
 } from './models';
 
-/** One client for the four microservices. Each lives under its own /api/{service} prefix. */
+type KycCustomer = Omit<CustomerSummary, 'accountNumber' | 'cashBalance' | 'cashAvailable'>;
+interface OrdersPortfolio { currency: string; holdingsValue: number; holdings: Portfolio['holdings']; recentOrders: FundOrder[] }
+interface KycStats { customers: number; kycPending: number }
+interface CashStats { depositsPending: number; withdrawalsPending: number; cashHeld: number; recentJobs: JobRun[] }
+interface OrdersDashboard { ordersPending: number; assetsUnderManagement: number; recentOrders: FundOrder[]; recentJobs: JobRun[] }
+
+const newestFirst = (a: JobRun, b: JobRun) => b.startedAt.localeCompare(a.startedAt);
+
+/**
+ * One client for the four microservices. Each lives under its own /api/{service} prefix and owns its own database,
+ * so screens that show data from several services (portfolio, dashboard, customers, jobs) combine their calls here.
+ */
 @Injectable({ providedIn: 'root' })
 export class ApiService {
   private readonly http = inject(HttpClient);
@@ -32,7 +44,16 @@ export class ApiService {
   }
   approveKyc(id: number, notes: string | null) { return this.http.post<KycApplication>(`${this.base}/kyc/applications/${id}/approve`, { notes }); }
   rejectKyc(id: number, notes: string) { return this.http.post<KycApplication>(`${this.base}/kyc/applications/${id}/reject`, { notes }); }
-  customers(search?: string) { return this.http.get<CustomerSummary[]>(`${this.base}/kyc/customers`, { params: this.params({ search }) }); }
+  /** KYC customers joined with their cash accounts (Cash service). */
+  customers(search?: string) {
+    return forkJoin([
+      this.http.get<KycCustomer[]>(`${this.base}/kyc/customers`, { params: this.params({ search }) }),
+      this.http.get<(CashAccount & { customerId: number })[]>(`${this.base}/cash/admin/accounts`),
+    ]).pipe(map(([customers, accounts]) => customers.map((c): CustomerSummary => {
+      const a = accounts.find((x) => x.customerId === c.id);
+      return { ...c, accountNumber: a?.accountNumber ?? null, cashBalance: a?.balance ?? null, cashAvailable: a?.available ?? null };
+    })));
+  }
 
   // ---- Cash management service ----
   myCash() { return this.http.get<MyCash>(`${this.base}/cash/me`); }
@@ -47,14 +68,47 @@ export class ApiService {
   createFund(f: FundUpsert) { return this.http.post<Fund>(`${this.base}/orders/funds`, f); }
   updateFund(id: number, f: FundUpsert) { return this.http.put<Fund>(`${this.base}/orders/funds/${id}`, f); }
   myOrders() { return this.http.get<FundOrder[]>(`${this.base}/orders/me`); }
-  portfolio() { return this.http.get<Portfolio>(`${this.base}/orders/me/portfolio`); }
+  /** Holdings (Orders service) plus cash (Cash service). */
+  portfolio() {
+    return forkJoin([this.http.get<OrdersPortfolio>(`${this.base}/orders/me/portfolio`), this.myCash()]).pipe(
+      map(([p, cash]): Portfolio => ({
+        currency: cash.account.currency,
+        cashBalance: cash.account.balance,
+        cashAvailable: cash.account.available,
+        holdingsValue: p.holdingsValue,
+        totalValue: cash.account.balance + p.holdingsValue,
+        holdings: p.holdings,
+        recentOrders: p.recentOrders,
+      })));
+  }
   placeOrder(o: PlaceOrder) { return this.http.post<FundOrder>(`${this.base}/orders/me`, o); }
   cancelOrder(id: number) { return this.http.post<FundOrder>(`${this.base}/orders/me/${id}/cancel`, {}); }
   allOrders(filter: { status?: FundOrderStatus | ''; search?: string } = {}) {
     return this.http.get<FundOrder[]>(`${this.base}/orders/admin/orders`, { params: this.params(filter) });
   }
-  dashboard() { return this.http.get<BackOfficeDashboard>(`${this.base}/orders/admin/dashboard`); }
-  jobRuns() { return this.http.get<JobRun[]>(`${this.base}/orders/admin/jobs`); }
+  /** Back-office overview from the KYC, Cash and Orders services. */
+  dashboard() {
+    return forkJoin([
+      this.http.get<KycStats>(`${this.base}/kyc/admin/stats`),
+      this.http.get<CashStats>(`${this.base}/cash/admin/stats`),
+      this.http.get<OrdersDashboard>(`${this.base}/orders/admin/dashboard`),
+    ]).pipe(map(([k, c, o]): BackOfficeDashboard => ({
+      customers: k.customers,
+      kycPending: k.kycPending,
+      ordersPending: o.ordersPending,
+      depositsPending: c.depositsPending,
+      withdrawalsPending: c.withdrawalsPending,
+      cashHeld: c.cashHeld,
+      assetsUnderManagement: o.assetsUnderManagement,
+      recentOrders: o.recentOrders,
+      recentJobs: [...c.recentJobs, ...o.recentJobs].sort(newestFirst).slice(0, 6),
+    })));
+  }
+  /** Job runs recorded in the Cash (ANB jobs) and Orders (APX sync) databases. */
+  jobRuns() {
+    return forkJoin([this.http.get<JobRun[]>(`${this.base}/cash/admin/jobs`), this.http.get<JobRun[]>(`${this.base}/orders/admin/jobs`)])
+      .pipe(map(([c, o]) => [...c, ...o].sort(newestFirst)));
+  }
 }
 
 /** Turns an API error (ProblemDetails / validation errors) into a readable message. */

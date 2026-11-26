@@ -2,7 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using Oms.Core.Data;
+using Oms.Core.Orders;
 using Oms.Core.Domain;
 using Oms.ServiceDefaults;
 
@@ -20,7 +20,7 @@ public record FundUpsert(
 
 [ApiController]
 [Route("api/orders/funds")]
-public class FundsController(OmsDbContext db) : ControllerBase
+public class FundsController(OrdersDbContext db) : ControllerBase
 {
     [HttpGet, AllowAnonymous]
     public async Task<IEnumerable<FundDto>> List([FromQuery] bool activeOnly = true)

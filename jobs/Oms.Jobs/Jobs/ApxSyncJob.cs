@@ -1,15 +1,17 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using Oms.Core.Data;
 using Oms.Core.Domain;
+using Oms.Core.Messaging;
+using Oms.Core.Orders;
 
 namespace Oms.Jobs;
 
 /// <summary>
-/// APX sync job. In production it would pull official NAVs from Advent APX and post executed trades back. Here it
-/// moves each fund's NAV by up to ±1% (the "APX price feed") and then executes all pending fund orders at that NAV.
+/// APX sync job (Orders database). In production it would pull official NAVs from Advent APX and post executed trades
+/// back. Here it moves each fund's NAV by up to ±1% (the "APX price feed"), executes all Pending orders at that NAV and
+/// raises OrderExecuted for each, so the Cash service settles the cash.
 /// </summary>
-public class ApxSyncJob(OmsDbContext db, ILogger<ApxSyncJob> logger) : IBatchJob
+public class ApxSyncJob(OrdersDbContext db, IEventPublisher events, ILogger<ApxSyncJob> logger) : IBatchJob
 {
     public const string Name = "apx-sync";
 
@@ -32,7 +34,6 @@ public class ApxSyncJob(OmsDbContext db, ILogger<ApxSyncJob> logger) : IBatchJob
         int executed = 0, failed = 0;
         foreach (var o in orders)
         {
-            var account = await db.CashAccounts.FirstAsync(a => a.CustomerId == o.CustomerId, ct);
             var holding = await db.Holdings.FirstOrDefaultAsync(h => h.CustomerId == o.CustomerId && h.FundId == o.FundId, ct);
             if (holding is null)
             {
@@ -42,8 +43,9 @@ public class ApxSyncJob(OmsDbContext db, ILogger<ApxSyncJob> logger) : IBatchJob
 
             try
             {
-                Trading.Execute(o, account, holding, DateTime.UtcNow);
-                await db.SaveChangesAsync(ct);
+                var amount = Trading.Execute(o, holding, DateTime.UtcNow);
+                events.Publish(new OrderExecuted(o.Id, o.OrderNumber, o.CustomerId, o.Side, amount));
+                await db.SaveChangesAsync(ct);   // order, holding and the event together
                 executed++;
                 logger.LogInformation("Executed {Order}: {Side} {Units} units of {Fund} @ {Nav}", o.OrderNumber, o.Side, o.Units, o.Fund.Code, o.Nav);
             }
@@ -51,6 +53,7 @@ public class ApxSyncJob(OmsDbContext db, ILogger<ApxSyncJob> logger) : IBatchJob
             {
                 // Execute validates before changing anything, so the order stays pending for operations; carry on.
                 failed++;
+                if (db.Entry(holding).State == EntityState.Added) db.Entry(holding).State = EntityState.Detached;
                 logger.LogWarning("Could not execute {Order}: {Reason}", o.OrderNumber, ex.Message);
             }
         }

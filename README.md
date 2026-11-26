@@ -1,67 +1,103 @@
-# OMS on AWS: fund Order Management System (internal environment)
+# OMS on AWS: multi-tenant fund Order Management System (internal environment)
 
-A sample investment OMS built to test, end to end, how 4 kinds of packages are deployed (and rolled back) to serverless AWS. All services share one SQL Server database for now.
+A sample investment OMS, built as a **multi-tenant SaaS** for two client firms: **ALC (Alpha Capital)** and **ARC (Al Rajhi Capital)**. Each microservice owns its own database, and the services talk through integration events. The repo tests, end to end, how 4 kinds of packages are deployed (and rolled back) to serverless AWS.
 
 | # | Package | What | Folder | AWS |
 |---|---|---|---|---|
-| 1 | Angular builds (3) | **Customer Onboarding** (public KYC), **Customer portal** (public OMS), **Back office** | [`web/projects/`](web/projects) | S3 bucket + CloudFront each |
-| 2 | Lambda packages (4) | **Auth**, **KYC**, **Cash Management**, **Fund Order Management** microservices (ASP.NET Core 8) | [`api/`](api) | Lambda behind one API Gateway HTTP API |
-| 3 | Container image | Batch jobs: **ANB Cash Deposit**, **ANB Withdrawals**, **APX Sync** | [`jobs/Oms.Jobs`](jobs/Oms.Jobs) | ECS Fargate tasks on EventBridge schedules |
-| 4 | Database package | EF Core migrations + reference data, plus an idempotent SQL script for review | [`db/Oms.DbDeploy`](db/Oms.DbDeploy), [`api/Oms.Core/Data/Migrations`](api/Oms.Core/Data/Migrations) | One-off ECS task → RDS SQL Server Express |
+| 1 | Angular builds (3) | **Customer Onboarding** (public KYC), **Customer portal** (public OMS), **Back office**. One build serves both tenants. | [`web/projects/`](web/projects) | S3 bucket each + one CloudFront URL per portal **per tenant** |
+| 2 | Lambda packages (4) | **Auth**, **KYC**, **Cash Management**, **Fund Order Management** microservices (ASP.NET Core 10) | [`api/`](api) | Each package runs as 2 Lambdas: the HTTP API behind API Gateway, and the SQS events consumer |
+| 3 | Container image | Batch jobs: **ANB Cash Deposit**, **ANB Withdrawals**, **APX Sync** (each run covers every tenant) | [`jobs/Oms.Jobs`](jobs/Oms.Jobs) | ECS Fargate tasks on EventBridge schedules |
+| 4 | Database package | EF Core migrations for the 4 service databases, plus service logins, reference data per tenant and an idempotent SQL script per database | [`db/Oms.DbDeploy`](db/Oms.DbDeploy), `api/Oms.Core/{Auth,Kyc,Cash,Orders}/Migrations` | One-off ECS task → RDS SQL Server Express |
 
 ```
-                 ┌─ Onboarding  (CloudFront → S3) ─┐
- Browser ───────►├─ Customer    (CloudFront → S3) ─┼── /api/* ──► API Gateway HTTP API ─┬─ /api/auth/*   ─► Lambda Auth
-                 └─ Back office (CloudFront → S3) ─┘                                    ├─ /api/kyc/*    ─► Lambda KYC
-                                                                                        ├─ /api/cash/*   ─► Lambda Cash
-                                                                                        └─ /api/orders/* ─► Lambda Fund Orders
-                                                                                                  │ (VPC, no NAT)
- EventBridge Scheduler ─► ECS Fargate: anb-cash-deposit | anb-withdrawals | apx-sync ───► RDS SQL Server Express
- Deploy pipeline       ─► ECS Fargate: db-deploy (migrations) ────────────────────────────►   (private, SG-restricted)
+ ALC URLs ─┐ ┌─ Onboarding  (CloudFront → S3) ─┐  X-Oms-Tenant: ALC|ARC
+ ARC URLs ─┴─┼─ Customer    (CloudFront → S3) ─┼── /api/* ──► API Gateway ─┬─► Lambda Auth   ──► OmsAuth   ┐
+             └─ Back office (CloudFront → S3) ─┘                           ├─► Lambda KYC    ──► OmsKyc    │ one RDS SQL Server
+                                                                           ├─► Lambda Cash   ──► OmsCash   │ Express instance,
+                                                                           └─► Lambda Orders ──► OmsOrders ┘ a login per service
+   outbox ──► SQS (VPC endpoint) ──► auth/kyc/cash/orders-events queues ──► events Lambdas (+ DLQs)
+   EventBridge Scheduler ─► ECS Fargate: anb-cash-deposit | anb-withdrawals (OmsCash) | apx-sync (OmsOrders)
+   Deploy pipeline       ─► ECS Fargate: db-deploy (migrations for all 4 databases)
 ```
+
+## Multi-tenancy (SaaS)
+
+- **Tenant from the URL.** Each tenant has its own set of 3 CloudFront URLs. A tenant's distributions serve `config.<tenant>.json` as `/config.json` (branding: name and accent colour). They also add `X-Oms-Tenant: ALC|ARC` to every API call, overriding any value the browser sends.
+- **Tenant in the token.** Logins are per tenant: the same email can exist in both, and back-office users are tenant-scoped. The JWT carries a `tid` claim. A token used on another tenant's URL gets `403`, and the portal signs the user out.
+- **Data isolation.** Every table (except the outbox and inbox) has a `TenantId`. `OmsDbContextBase` applies a global query filter for the current tenant, stamps `TenantId` on insert, and throws on any cross-tenant write. With no tenant set, queries return nothing (fail closed). Events carry their tenant, and the batch jobs loop over the tenants.
+- **Reference data per tenant.** ALC gets its own back-office admin (`admin@alc.local`) and the AL* funds; ARC gets its own admin (`admin@arc.local`) and the AR* funds.
+- **Onboarding another client** takes 3 steps:
+  1. Add the client to `Tenants.All` ([`Tenancy.cs`](api/Oms.Core/Tenancy/Tenancy.cs)).
+  2. Add its CloudFront distributions, CloudFront function and admin secret in [`infra/gen_stack.py`](infra/gen_stack.py).
+  3. Add its funds in `OrdersReferenceData` and add it to `TENANTS` in `release.sh`.
+
+## Databases and integration events
+
+The four databases (`OmsAuth`, `OmsKyc`, `OmsCash`, `OmsOrders`) share one RDS instance for now (free-tier friendly). Each service has its own SQL login (`oms_auth`, …) with read/write on **its database only**. Any of them can move to its own instance later by changing a connection string.
+
+| Event | From → To | Effect |
+|---|---|---|
+| `CustomerRegistered` | Auth → KYC | KYC customer record |
+| `KycStatusChanged` | KYC → Auth, Cash, Orders | Auth shows the status; on approval Cash opens the account and Orders allows trading |
+| `OrderPlaced` | Orders → Cash | Reserve the buy amount → `CashReserved` (order becomes Pending) or `CashReservationFailed` (Rejected) |
+| `OrderCancelled` | Orders → Cash | Release the reservation (handled even if it arrives before `OrderPlaced`) |
+| `OrderExecuted` | Orders (APX sync) → Cash | Settle: buy debits the reserved cash; sell credits the proceeds |
+
+How delivery works:
+- **Outbox.** Events are written to the service's `OutboxMessages` table in the same transaction as the change, and sent after the request.
+- **Retries.** An `outbox-sweep` schedule re-sends anything that couldn't be sent straight away.
+- **De-duplication.** Consumers record handled message ids in `ProcessedMessages`, so redelivered messages are ignored.
+- **Failures.** A failing message is retried 5 times, then moves to the service's dead-letter queue.
+- **Local runs.** Without SQS (`Messaging:Transport=Http`), events are POSTed straight to `/api/{service}/internal/events`.
 
 ## Business flow
 
-1. **Onboarding portal**: the customer creates a login (Auth), then submits KYC details (KYC). Status: Pending.
-2. **Back office → KYC**: compliance approves or rejects. Approval opens the customer's SAR **cash account**.
-3. **Customer portal → Cash**: the customer notifies a deposit (ANB transfer reference) or requests a withdrawal (to an IBAN; the amount is reserved).
+1. **Onboarding portal** (tenant URL): the customer creates a login (Auth), then submits KYC details (KYC). Status: Pending.
+2. **Back office → KYC**: compliance approves or rejects. Approval opens the customer's SAR **cash account** (Cash) and enables trading (Orders).
+3. **Customer portal → Cash**: the customer notifies a deposit (ANB transfer reference) or requests a withdrawal to an IBAN (the amount is reserved).
 4. **ANB Cash Deposit job** credits matched deposits; a reference starting `REJECT` simulates an unmatched transfer. **ANB Withdrawals job** pays withdrawals.
-5. **Customer portal → Funds**: buy (cash amount, reserved) or sell (units). Orders stay **Pending**.
-6. **APX Sync job** pulls new NAVs (simulated ±1%) and executes pending orders at that NAV: units and holdings update and cash is debited or credited.
-7. **Back office** shows the dashboard, customers, fund orders, cash requests, funds (NAV override) and batch job runs.
+5. **Customer portal → Funds**: buy (cash amount) or sell (units).
+   - A buy is **Awaiting cash** until the Cash service reserves the amount (usually within a second). It then becomes **Pending**, or **Rejected** with the reason.
+   - A sell is Pending straight away.
+6. **APX Sync job** pulls new NAVs (simulated ±1%) and executes pending orders, updating units and holdings. The Cash service then settles the cash.
+7. **Back office** shows the dashboard, customers, fund orders, cash requests, funds (NAV override) and batch job runs, all for its own tenant only. Its screens combine data from several services.
 
 ## Run locally
 
 Prerequisites: .NET 10 SDK, Node 22+, local SQL Server (default instance, Windows auth).
 
 ```bash
-dotnet run --project db/Oms.DbDeploy            # creates/migrates AlphaOms, seeds funds + admin@oms.local / LocalAdmin#2026
+dotnet run --project db/Oms.DbDeploy            # creates/migrates OmsAuth, OmsKyc, OmsCash, OmsOrders; seeds both tenants
+                                                # (admin@alc.local / admin@arc.local, password in appsettings.Development.json)
 dotnet run --project api/Oms.Auth.Api   --launch-profile http   # :5101
 dotnet run --project api/Oms.Kyc.Api    --launch-profile http   # :5102
 dotnet run --project api/Oms.Cash.Api   --launch-profile http   # :5103
 dotnet run --project api/Oms.Orders.Api --launch-profile http   # :5104
 cd web && npm install
-npm run start:onboarding    # http://localhost:4201
+npm run start:onboarding    # http://localhost:4201          (add ?tenant=ARC to switch tenant; remembered per tab)
 npm run start:customer      # http://localhost:4202
 npm run start:backoffice    # http://localhost:4200
-# batch jobs (one pass each)
+# batch jobs (one pass each, for every tenant)
 dotnet run --project jobs/Oms.Jobs --launch-profile anb-cash-deposit   # or anb-withdrawals / apx-sync
 ```
 
-The portals call `/api/...` on their own origin. Locally, [`web/proxy.conf.json`](web/proxy.conf.json) forwards each prefix to its service; on AWS, CloudFront forwards to API Gateway. The same build runs in both places, and only `config.json` (written at deploy time) differs.
+Locally all four services must be running, because events are delivered over HTTP; a sweeper retries every 5 seconds. Calling the API directly needs the `X-Oms-Tenant` header (Swagger shows it as a parameter).
 
 ## Code layout
 
 | Path | Notes |
 |---|---|
-| `api/Oms.Core` | Entities, `OmsDbContext`, migrations, cash/holding movement rules (`Trading`), PBKDF2 password hashing |
-| `api/Oms.ServiceDefaults` | Shared service hosting: Lambda/Kestrel, JWT validation, ProblemDetails errors, `/api/{svc}/health`, Swagger UI at `/api/{svc}/swagger` (disable with `Swagger__Enabled=false`) |
-| `api/Oms.{Auth,Kyc,Cash,Orders}.Api` | One Lambda package each. Auth issues HS256 JWTs; the other services validate them (`BackOffice` / `Customer` policies) |
-| `jobs/Oms.Jobs` | `Oms.Jobs <job-name>`. Each run is recorded in `JobRuns` (visible in the back office). Exit code 1 means failure. |
-| `db/Oms.DbDeploy` | Migrate + seed. Re-running it changes nothing. The admin password comes from config (Secrets Manager on AWS). |
-| `web/projects/{onboarding,customer,backoffice}` | Angular 22 apps; `web/projects/shared` holds the API client, auth store/interceptor, login page and models |
+| `api/Oms.Core/Tenancy` | Tenant list, `TenantContext`, `ITenantEntity` |
+| `api/Oms.Core/Data` | `OmsDbContextBase`: tenant filters and stamping, outbox and inbox tables, connection strings (`ConnectionStrings:{Service}` + `Database:Passwords:{Service}`) |
+| `api/Oms.Core/Messaging` | Event contracts and routes, outbox publisher, dispatcher, consumer (inbox), SQS and HTTP transports, local sweeper |
+| `api/Oms.Core/{Auth,Kyc,Cash,Orders}` | Each service's entities, DbContext, migrations and reference data |
+| `api/Oms.ServiceDefaults` | Shared hosting: Lambda/Kestrel, tenant middleware, JWT, ProblemDetails, `/api/{svc}/health`, Swagger at `/api/{svc}/swagger`, and the events-consumer mode (`OMS_LAMBDA_MODE=events`) |
+| `api/Oms.{Auth,Kyc,Cash,Orders}.Api` | Controllers and event handlers of each microservice |
+| `jobs/Oms.Jobs` | `Oms.Jobs <job-name>`. Runs per tenant and records a `JobRun` per tenant. Exit code 1 means it failed for at least one tenant. |
+| `db/Oms.DbDeploy` | Migrates the 4 databases, ensures the service logins and seeds each tenant. Re-running it changes nothing. |
+| `web/projects/{onboarding,customer,backoffice}` | Angular 22 apps. `web/projects/shared` holds the API client (combines cross-service screens), tenant config and branding, the auth store and interceptor (tenant header, per-tenant session) and the models. |
 
-New migration: `dotnet ef migrations add <Name> -p api/Oms.Core -s db/Oms.DbDeploy -o Data/Migrations`
+New migration: `dotnet ef migrations add <Name> -p api/Oms.Core -s db/Oms.DbDeploy -c <Service>DbContext -o <Service>/Migrations`
 
 ## AWS deployment
 
@@ -69,37 +105,52 @@ New migration: `dotnet ef migrations add <Name> -p api/Oms.Core -s db/Oms.DbDepl
 1. **GitHub → AWS OIDC**: IAM provider `token.actions.githubusercontent.com` and role `GitHubActions-OMSOnAWS`, trusting `repo:balajilandge@25320657/OMSOnAWS@1469657320:ref:refs/heads/main`. The repo variable `AWS_ROLE_ARN` holds the role ARN.
 2. **Bootstrap stack** `omsonaws-bootstrap` from [`infra/bootstrap.yml`](infra/bootstrap.yml), created in the console. It provides the release artifacts bucket, the ECR repos `omsonaws/jobs` and `omsonaws/db-deploy`, the CloudFormation execution role, and the GitHub role's least-privilege deploy policy.
 
+The app stack template [`infra/oms-stack.yml`](infra/oms-stack.yml) is generated: the per-service and per-tenant blocks repeat, and CloudFormation has no YAML anchors. Edit [`infra/gen_stack.py`](infra/gen_stack.py) and regenerate it if you add a service or tenant.
+
 ### Release pipeline: [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)
 Runs on every push to `main` that touches app code or infra.
 
 | Stage | What happens |
 |---|---|
-| **Build** | 4 Lambda zips, 3 Angular builds, `oms-db.sql` (idempotent) and 2 container images. Stored immutably under the release id (first 12 chars of the commit SHA): `s3://omsonaws-artifacts-<acct>/releases/<id>/` and ECR tag `<id>`. The manifest is written last. |
-| **DB** | Manual RDS snapshot (`omsonaws-predeploy-*`, newest 3 kept), then the stack is updated with only the new DB package, and the `db-deploy` ECS task runs migrations. If it fails, the pipeline stops and the apps stay on the old release. |
-| **Apps** | The stack is updated with `ReleaseId=<id>`: 4 Lambdas and 3 job task definitions switch together. |
-| **Portals** | The 3 builds sync to their buckets; `config.json` gets the portal URLs and release id; CloudFront is invalidated. |
-| **Smoke test** | Each portal serves this release, each service's `/health` responds, and a DB query succeeds. |
+| **Build** | 4 Lambda zips, 3 Angular builds, an idempotent SQL script per database, and 2 container images. Stored immutably under the release id (first 12 chars of the commit SHA): `s3://omsonaws-artifacts-<acct>/releases/<id>/` and ECR tag `<id>`. The manifest is written last. |
+| **DB** | Manual RDS snapshot (`omsonaws-predeploy-*`, newest 3 kept). Then the stack is updated with only the new DB package, and the `db-deploy` ECS task migrates all 4 databases and ensures the service logins. If it fails, the pipeline stops and the apps stay on the old release. |
+| **Apps** | The stack is updated with `ReleaseId=<id>`: the 8 Lambdas (4 API, 4 events) and 3 job task definitions switch together. |
+| **Portals** | The 3 builds sync to their buckets with a `config.<tenant>.json` per tenant; all 6 distributions are invalidated. |
+| **Smoke test** | For each tenant: every portal serves this release and that tenant's config, every service's `/health` reports the release, and the tenant sees only its own funds from its database. |
 | **Auto-rollback** | If any step after the build fails, the previous release's Lambdas, jobs and portals are redeployed and smoke-tested. |
 
 ### Rollback
 - **Code and portals**: *Actions → Deploy to AWS → Run workflow* with `release` set to an earlier release id. This skips the build and the DB step. Releases are kept for 180 days; images for the last 30 releases.
+- **Back to before the database split**: the template still passes the old `ConnectionStrings__OmsDb` settings, and the old `AlphaOms` database is left untouched. So releases before the split still run if you roll back to them, using their single database and without tenants. Drop `AlphaOms` once you no longer need that.
 - **Database**: migrations are forward-only. Write them expand/contract (add first, remove in a later release), so the previous code still works after an app rollback. To truly undo a migration, restore the `omsonaws-predeploy-*` snapshot to a new instance and point the stack at it.
 - **CloudFormation**: a failed stack update rolls itself back automatically.
 
 ### Batch jobs
-They are scheduled by EventBridge Scheduler: deposits and withdrawals every 30 minutes, APX sync hourly (stack parameter `JobsScheduleState` turns them off). To run one now, use *Actions → Run batch job* ([`run-job.yml`](.github/workflows/run-job.yml)), which can also re-run `db-deploy`. Logs go to CloudWatch `/omsonaws/ecs`.
+They are scheduled by EventBridge Scheduler: deposits and withdrawals every 30 minutes, APX sync hourly (stack parameter `JobsScheduleState` turns them off). Each run processes every tenant. To run one now, use *Actions → Run batch job* ([`run-job.yml`](.github/workflows/run-job.yml)), which can also re-run `db-deploy`. Logs go to CloudWatch `/omsonaws/ecs`.
 
 ### Secrets (generated by CloudFormation, never in GitHub)
 | Secret | Used by |
 |---|---|
-| `omsonaws/db-master` | RDS master login. Lambdas get it via a dynamic reference; ECS tasks get it via task-definition secrets |
+| `omsonaws/db-master` | RDS master login. Used only by `db-deploy` (to create the databases and logins), plus the fallback settings for releases before the split |
+| `omsonaws/db-{auth,kyc,cash,orders}` | Each service's own SQL login password: the Lambdas via a dynamic reference, the jobs via task-definition secrets |
 | `omsonaws/jwt-signing-key` | Auth signs tokens; all services validate with it |
-| `omsonaws/backoffice-admin` | First back-office login (`admin@oms.local`), created by `db-deploy`. Read the password in the Secrets Manager console |
+| `omsonaws/backoffice-admin-{alc,arc}` | Each tenant's first back-office login (`admin@alc.local`, `admin@arc.local`), created by `db-deploy`. Read the password in the Secrets Manager console |
+
+### Monitoring events
+- **Dead-letter queues.** Messages that keep failing land in `omsonaws-<service>-events-dlq`; the stack outputs `<Service>EventsDlqUrl`. Check the `/aws/lambda/omsonaws-<service>-events` logs, fix the problem, then redrive the messages from the SQS console.
+- **Unsent events.** Rows that could not be sent stay in each database's `OutboxMessages` table with `SentAt` empty, and the sweeper retries them.
 
 ### Cost (sample traffic)
-Lambda, API Gateway, CloudFront, S3, ECR and EventBridge Scheduler stay within the free tier. RDS `db.t3.micro` SQL Server Express is covered by the free tier or free-plan credits, and it is the only always-on resource. Fargate jobs cost about $2/month at the default schedules, and Secrets Manager about $1.20/month. There is no NAT gateway. Deleting the `omsonaws` stack removes everything; RDS keeps a final snapshot.
+- **Free tier:** Lambda, API Gateway, SQS, CloudFront (6 distributions), S3, ECR and EventBridge Scheduler stay within it.
+- **RDS** `db.t3.micro` SQL Server Express: covered by the free tier or free-plan credits. It is the only always-on database, shared by the 4 service databases.
+- **SQS interface endpoint:** about $7/month (one AZ). It is what lets the Lambdas reach SQS without a NAT gateway.
+- **Fargate jobs:** about $2/month at the default schedules.
+- **Secrets Manager:** about $3/month for 9 secrets.
+
+Deleting the `omsonaws` stack removes everything; RDS keeps a final snapshot.
 
 ### Moving to the enterprise setup (AlphaCentrix account, private enterprise repo)
 - Deploy `infra/bootstrap.yml` in that account. Create the OIDC provider and role there, with a trust condition for the enterprise repo's `sub` (the *AWS OIDC check* workflow prints it). If the enterprise uses a custom OIDC issuer (GHE.com), use that issuer URL.
 - To gate deployments, add a GitHub Environment (e.g. `internal`) with required reviewers. The `sub` then becomes `...:environment:internal`, so update the trust policy to match.
 - Stack and resource names come from `STACK_NAME` / `AppStackName` (`omsonaws`), so a second environment is a second stack name.
+- Give each tenant custom domains (e.g. `alc.oms.example.com`, `arc.oms.example.com`) by adding ACM certificates and aliases to its distributions.

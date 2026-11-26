@@ -1,12 +1,15 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Oms.Core.Cash;
 using Oms.Core.Data;
+using Oms.Core.Messaging;
+using Oms.Core.Orders;
 using Oms.Jobs;
 
-// Usage: Oms.Jobs <job-name>   (or set OMS_JOB). Exit code 0 = success, 1 = job failed, 2 = bad usage.
+// Usage: Oms.Jobs <job-name>   (or set OMS_JOB). Runs the job once per tenant.
+// Exit code 0 = success for every tenant, 1 = failed for at least one tenant, 2 = bad usage.
 var jobName = args.FirstOrDefault(a => !a.StartsWith('-')) ?? Environment.GetEnvironmentVariable("OMS_JOB");
 var jobs = new Dictionary<string, Type>
 {
@@ -21,13 +24,25 @@ if (jobName is null || !jobs.TryGetValue(jobName, out var jobType))
 }
 
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = args, ContentRootPath = AppContext.BaseDirectory });
-var cs = OmsDatabase.ConnectionString(builder.Configuration.GetConnectionString("OmsDb"), builder.Configuration["Database:Password"]);
-builder.Services.AddDbContext<OmsDbContext>(o => o.UseSqlServer(cs, sql => sql.EnableRetryOnFailure(3)));
+var config = builder.Configuration;
+builder.Services.AddOmsTenancy();
 builder.Services.AddTransient(jobType);
 
+// Each job only touches the database of the service that owns its data.
+if (jobType == typeof(ApxSyncJob))
+{
+    var cs = OmsDatabase.ConnectionString(config, "Orders");
+    builder.Services.AddDbContext<OrdersDbContext>(o => o.UseSqlServer(cs, sql => sql.EnableRetryOnFailure(3)));
+    builder.Services.AddOmsMessaging<OrdersDbContext>(config);   // OrderExecuted → Cash service
+}
+else
+{
+    var cs = OmsDatabase.ConnectionString(config, "Cash");
+    builder.Services.AddDbContext<CashDbContext>(o => o.UseSqlServer(cs, sql => sql.EnableRetryOnFailure(3)));
+}
+
 using var host = builder.Build();
-using var scope = host.Services.CreateScope();
-var job = (IBatchJob)scope.ServiceProvider.GetRequiredService(jobType);
-var db = scope.ServiceProvider.GetRequiredService<OmsDbContext>();
-var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Oms.Jobs");
-return await JobRunner.RunAsync(jobName, job, db, logger);
+var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Oms.Jobs");
+return jobType == typeof(ApxSyncJob)
+    ? await JobRunner.RunAsync<OrdersDbContext>(jobName, jobType, host.Services, logger)
+    : await JobRunner.RunAsync<CashDbContext>(jobName, jobType, host.Services, logger);

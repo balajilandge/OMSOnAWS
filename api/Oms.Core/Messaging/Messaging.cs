@@ -1,0 +1,201 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using Amazon.SQS;
+using Amazon.SQS.Model;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Oms.Core.Data;
+using Oms.Core.Tenancy;
+
+namespace Oms.Core.Messaging;
+
+public interface IEventPublisher
+{
+    /// <summary>Adds the event to the outbox; it is saved by the next SaveChanges together with the business change.</summary>
+    void Publish(IntegrationEvent e);
+    bool HasPending { get; }
+}
+
+public interface IEventHandler<in TEvent> where TEvent : IntegrationEvent
+{
+    /// <summary>Make changes on the service's DbContext; the consumer saves them (with the inbox record) in one transaction.</summary>
+    Task HandleAsync(TEvent e, CancellationToken ct);
+}
+
+public interface IEventTransport
+{
+    Task SendAsync(string service, IReadOnlyList<EventEnvelope> batch, CancellationToken ct);
+}
+
+internal sealed class OutboxEventPublisher<TContext>(TContext db, ITenantContext tenant) : IEventPublisher where TContext : OmsDbContextBase
+{
+    public bool HasPending { get; private set; }
+
+    public void Publish(IntegrationEvent e)
+    {
+        db.Outbox.Add(new OutboxMessage
+        {
+            MessageId = Guid.NewGuid(),
+            Type = e.GetType().Name,
+            Tenant = tenant.Tenant ?? throw new InvalidOperationException($"No tenant set for event {e.GetType().Name}."),
+            Payload = JsonSerializer.Serialize(e, e.GetType(), EventJson.Options),
+            OccurredAt = DateTime.UtcNow,
+        });
+        HasPending = true;
+    }
+}
+
+/// <summary>Sends unsent outbox rows to every subscribing service. Safe to run concurrently: consumers de-duplicate.</summary>
+public sealed class OutboxDispatcher<TContext>(TContext db, IEventTransport transport, ILogger<OutboxDispatcher<TContext>> log)
+    where TContext : OmsDbContextBase
+{
+    public async Task<int> DispatchAsync(int max = 100, CancellationToken ct = default)
+    {
+        var batch = await db.Outbox.Where(m => m.SentAt == null && m.Attempts < 50).OrderBy(m => m.Id).Take(max).ToListAsync(ct);
+        if (batch.Count == 0) return 0;
+
+        var sent = 0;
+        foreach (var group in batch.GroupBy(m => m.Type))
+        {
+            var envelopes = group.Select(m => new EventEnvelope(m.MessageId, m.Type, m.Tenant, m.OccurredAt, m.Payload)).ToList();
+            try
+            {
+                foreach (var service in EventRoutes.Subscribers.GetValueOrDefault(group.Key) ?? [])
+                    await transport.SendAsync(service, envelopes, ct);
+                foreach (var m in group) m.SentAt = DateTime.UtcNow;
+                sent += envelopes.Count;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                foreach (var m in group)
+                {
+                    m.Attempts++;
+                    m.LastError = ex.Message.Length > 1000 ? ex.Message[..1000] : ex.Message;
+                }
+                log.LogWarning(ex, "Could not send {Count} {Type} event(s); will retry", envelopes.Count, group.Key);
+            }
+        }
+        await db.SaveChangesAsync(ct);
+        return sent;
+    }
+}
+
+/// <summary>Handles one incoming event: tenant from the envelope, de-duplicated via the inbox, saved in one transaction.</summary>
+public sealed class EventConsumer<TContext>(IServiceProvider services, ILogger<EventConsumer<TContext>> log) where TContext : OmsDbContextBase
+{
+    public async Task ProcessAsync(EventEnvelope env, CancellationToken ct)
+    {
+        await using var scope = services.CreateAsyncScope();
+        var sp = scope.ServiceProvider;
+        sp.GetRequiredService<TenantContext>().Set(env.Tenant);
+        var db = sp.GetRequiredService<TContext>();
+
+        if (await db.ProcessedMessages.AnyAsync(p => p.MessageId == env.Id, ct))
+        {
+            log.LogInformation("Skipping duplicate {Type} {Id}", env.Type, env.Id);
+            return;
+        }
+        if (!EventRoutes.Types.TryGetValue(env.Type, out var type)) { log.LogWarning("Unknown event type {Type}", env.Type); return; }
+        var handlerType = typeof(IEventHandler<>).MakeGenericType(type);
+        var handler = sp.GetService(handlerType);
+        if (handler is null) { log.LogWarning("No handler for {Type} in this service", env.Type); return; }
+
+        var evt = JsonSerializer.Deserialize(env.Payload, type, EventJson.Options)!;
+        await (Task)handlerType.GetMethod(nameof(IEventHandler<IntegrationEvent>.HandleAsync))!.Invoke(handler, [evt, ct])!;
+        db.ProcessedMessages.Add(new ProcessedMessage { MessageId = env.Id, Type = env.Type, ProcessedAt = DateTime.UtcNow });
+        await db.SaveChangesAsync(ct);
+        log.LogInformation("Handled {Type} {Id} for {Tenant}", env.Type, env.Id, env.Tenant);
+
+        if (sp.GetRequiredService<IEventPublisher>().HasPending)
+        {
+            try { await sp.GetRequiredService<OutboxDispatcher<TContext>>().DispatchAsync(ct: ct); }
+            catch (Exception ex) { log.LogWarning(ex, "Outbox dispatch after {Type} failed; the sweeper will retry", env.Type); }
+        }
+    }
+}
+
+internal sealed class SqsEventTransport(IAmazonSQS sqs, IOptions<MessagingOptions> options) : IEventTransport
+{
+    public async Task SendAsync(string service, IReadOnlyList<EventEnvelope> batch, CancellationToken ct)
+    {
+        var url = options.Value.Queues.GetValueOrDefault(service) ?? throw new InvalidOperationException($"Messaging:Queues:{service} is not configured.");
+        foreach (var chunk in batch.Chunk(10))
+        {
+            var response = await sqs.SendMessageBatchAsync(new SendMessageBatchRequest
+            {
+                QueueUrl = url,
+                Entries = chunk.Select((m, i) => new SendMessageBatchRequestEntry(i.ToString(), JsonSerializer.Serialize(m, EventJson.Options))).ToList(),
+            }, ct);
+            if (response.Failed is { Count: > 0 } failed)
+                throw new InvalidOperationException($"SQS rejected {failed.Count} message(s) for {service}: {failed[0].Message}");
+        }
+    }
+}
+
+/// <summary>Local development: POSTs events to the other service's /api/{service}/internal/events endpoint.</summary>
+internal sealed class HttpEventTransport(HttpClient http, IOptions<MessagingOptions> options) : IEventTransport
+{
+    public async Task SendAsync(string service, IReadOnlyList<EventEnvelope> batch, CancellationToken ct)
+    {
+        var baseUrl = options.Value.Endpoints.GetValueOrDefault(service) ?? throw new InvalidOperationException($"Messaging:Endpoints:{service} is not configured.");
+        using var response = await http.PostAsJsonAsync($"{baseUrl.TrimEnd('/')}/api/{service}/internal/events", batch, EventJson.Options, ct);
+        response.EnsureSuccessStatusCode();
+    }
+}
+
+/// <summary>Background retry of unsent outbox rows when running as a normal process (local dev). On AWS a schedule does this.</summary>
+public sealed class OutboxSweeper<TContext>(IServiceProvider services, ILogger<OutboxSweeper<TContext>> log) : BackgroundService
+    where TContext : OmsDbContextBase
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+                await using var scope = services.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<OutboxDispatcher<TContext>>().DispatchAsync(ct: stoppingToken);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { log.LogWarning(ex, "Outbox sweep failed"); }
+        }
+    }
+}
+
+public static class MessagingServiceCollectionExtensions
+{
+    public static IServiceCollection AddOmsTenancy(this IServiceCollection services)
+    {
+        services.AddScoped<TenantContext>();
+        services.AddScoped<ITenantContext>(sp => sp.GetRequiredService<TenantContext>());
+        return services;
+    }
+
+    public static IServiceCollection AddOmsMessaging<TContext>(this IServiceCollection services, IConfiguration config)
+        where TContext : OmsDbContextBase
+    {
+        services.Configure<MessagingOptions>(config.GetSection("Messaging"));
+        if (string.Equals(config["Messaging:Transport"], "Sqs", StringComparison.OrdinalIgnoreCase))
+        {
+            services.AddSingleton<IAmazonSQS>(_ => new AmazonSQSClient());
+            services.AddSingleton<IEventTransport, SqsEventTransport>();
+        }
+        else
+        {
+            services.AddHttpClient<IEventTransport, HttpEventTransport>();
+        }
+        services.AddScoped<IEventPublisher, OutboxEventPublisher<TContext>>();
+        services.AddScoped<OutboxDispatcher<TContext>>();
+        services.AddSingleton<EventConsumer<TContext>>();
+        return services;
+    }
+
+    public static IServiceCollection AddEventHandler<TEvent, THandler>(this IServiceCollection services)
+        where TEvent : IntegrationEvent where THandler : class, IEventHandler<TEvent> =>
+        services.AddScoped<IEventHandler<TEvent>, THandler>();
+}

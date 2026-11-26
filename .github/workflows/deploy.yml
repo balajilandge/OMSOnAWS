@@ -1,7 +1,8 @@
 name: Deploy to AWS
 
 # Release pipeline for the internal environment.
-#   build:  4 Lambda packages, 3 Angular builds, the DB package (image + idempotent SQL) and the jobs image,
+#   build:  4 Lambda packages (each also runs as its SQS events consumer), 3 Angular builds (served per tenant),
+#           the DB package (image + idempotent SQL per service database) and the jobs image,
 #           all stored immutably under the release id (commit SHA) in S3 / ECR.
 #   deploy: snapshot RDS -> run DB package -> switch Lambdas + jobs -> publish portals -> smoke test.
 #           If the smoke test fails, the previous release is redeployed automatically (the database is not rolled back).
@@ -94,13 +95,16 @@ jobs:
           for app in onboarding customer backoffice; do (cd "dist/$app/browser" && zip -qr "../../../../out/web/$app.zip" .); done
           ls -l ../out/web
 
-      - name: Build database package (idempotent SQL script for review)
+      - name: Build database package (idempotent SQL scripts for review)
         run: |
           dotnet tool restore
           dotnet restore db/Oms.DbDeploy   # dotnet-ef 10 no longer restores before reading project metadata
           mkdir -p out/db
-          dotnet ef migrations script --idempotent -p api/Oms.Core -s db/Oms.DbDeploy -o out/db/oms-db.sql
-          dotnet ef migrations list -p api/Oms.Core -s db/Oms.DbDeploy --no-connect > out/db/migrations.txt
+          # One database per microservice: an idempotent script and migration list each (for DBA review).
+          for ctx in Auth Kyc Cash Orders; do
+            dotnet ef migrations script --idempotent -p api/Oms.Core -s db/Oms.DbDeploy -c ${ctx}DbContext -o out/db/oms-${ctx,,}.sql
+            dotnet ef migrations list -p api/Oms.Core -s db/Oms.DbDeploy -c ${ctx}DbContext --no-connect > out/db/migrations-${ctx,,}.txt
+          done
 
       - name: Build and push container images (jobs, db-deploy)
         run: |

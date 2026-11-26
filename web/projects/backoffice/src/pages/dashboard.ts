@@ -36,7 +36,7 @@ import { ApiService, BackOfficeDashboard, Badge, errorMessage } from '@oms/share
         <div class="card-head"><h2>Recent batch jobs</h2><a routerLink="/jobs">All runs</a></div>
         <table>
           <tbody>
-            @for (j of d.recentJobs; track j.id) {
+            @for (j of d.recentJobs; track j.jobName + j.id) {
               <tr><td>{{ j.jobName }}</td><td><oms-badge [value]="j.status" /></td><td class="small">{{ j.message }}</td><td class="small muted">{{ j.startedAt | date: 'short' }}</td></tr>
             } @empty { <tr><td class="muted">No job runs yet.</td></tr> }
           </tbody>

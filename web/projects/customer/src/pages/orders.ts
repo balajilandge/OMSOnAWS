@@ -16,9 +16,9 @@ import { ApiService, Badge, FundOrder, errorMessage } from '@oms/shared';
             <tr>
               <td>{{ o.orderNumber }}</td><td><oms-badge [value]="o.side" /></td><td>{{ o.fundCode }}</td>
               <td class="num">{{ o.amount | number: '1.2-2' }}</td><td class="num">{{ o.units | number: '1.4-4' }}</td>
-              <td class="num">{{ o.nav | number: '1.4-4' }}</td><td><oms-badge [value]="o.status" /></td>
+              <td class="num">{{ o.nav | number: '1.4-4' }}</td><td><oms-badge [value]="o.status" [label]="o.status === 'AwaitingCash' ? 'Awaiting cash' : ''" />@if (o.statusReason) { <div class="small muted">{{ o.statusReason }}</div> }</td>
               <td class="small">{{ o.createdAt | date: 'short' }}</td>
-              <td class="row-actions">@if (o.status === 'Pending') { <button class="btn link danger" (click)="cancel(o)">Cancel</button> }</td>
+              <td class="row-actions">@if (o.status === 'Pending' || o.status === 'AwaitingCash') { <button class="btn link danger" (click)="cancel(o)">Cancel</button> }</td>
             </tr>
           } @empty { <tr><td colspan="9" class="muted">No orders yet.</td></tr> }
         </tbody>
@@ -33,8 +33,17 @@ export class OrdersPage {
 
   constructor() { this.load(); }
 
+  private refreshes = 0;
+
   load() {
-    this.api.myOrders().subscribe({ next: (o) => this.orders.set(o), error: (e) => this.error.set(errorMessage(e)) });
+    this.api.myOrders().subscribe({
+      next: (o) => {
+        this.orders.set(o);
+        // Buy orders are confirmed by the Cash service within seconds; refresh a few times while any is waiting.
+        if (o.some((x) => x.status === 'AwaitingCash') && this.refreshes++ < 5) setTimeout(() => this.load(), 2000);
+      },
+      error: (e) => this.error.set(errorMessage(e)),
+    });
   }
 
   cancel(o: FundOrder) {

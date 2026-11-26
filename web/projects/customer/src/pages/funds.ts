@@ -30,7 +30,7 @@ import { ApiService, Fund, OrderSide, Portfolio, errorMessage } from '@oms/share
             <p class="muted small">You hold {{ heldUnits() | number: '1.4-4' }} units. Indicative proceeds: {{ (units || 0) * f.nav | number: '1.2-2' }} {{ f.currency }}.</p>
           }
         </div>
-        <p class="muted small">Orders are executed at the next NAV by the APX sync.</p>
+        <p class="muted small">Buy orders reserve the amount from your available cash, then execute at the next NAV (APX sync).</p>
         <div class="actions">
           <button type="button" class="btn" (click)="selected.set(null)">Cancel</button>
           <button type="submit" class="btn primary" [disabled]="busy()">Place {{ side() | lowercase }} order</button>

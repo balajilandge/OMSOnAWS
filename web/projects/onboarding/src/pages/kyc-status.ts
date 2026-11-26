@@ -24,7 +24,7 @@ import { APP_CONFIG, ApiService, Badge, MyKyc, errorMessage } from '@oms/shared'
           }
           @case ('Approved') {
             <div class="alert success">Your account is open. You can now fund your account and invest.</div>
-            @if (customerPortal) { <a class="btn primary" [href]="customerPortal">Go to Alpha Invest</a> }
+            @if (customerPortal) { <a class="btn primary" [href]="customerPortal">Go to the investor portal</a> }
           }
           @case ('Rejected') {
             <div class="alert error">{{ k.application?.reviewNotes }}</div>

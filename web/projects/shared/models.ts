@@ -5,7 +5,8 @@ export type CashRequestType = 'Deposit' | 'Withdrawal';
 export type CashRequestStatus = 'Pending' | 'Completed' | 'Rejected';
 export type CashTransactionType = 'Deposit' | 'Withdrawal' | 'OrderBuy' | 'OrderSell';
 export type OrderSide = 'Buy' | 'Sell';
-export type FundOrderStatus = 'Pending' | 'Executed' | 'Cancelled';
+/** Buy orders wait in AwaitingCash until the Cash service reserves the amount (then Pending) or declines it (Rejected). */
+export type FundOrderStatus = 'AwaitingCash' | 'Pending' | 'Executed' | 'Cancelled' | 'Rejected';
 export type JobRunStatus = 'Running' | 'Succeeded' | 'Failed';
 
 export interface User {
@@ -13,6 +14,7 @@ export interface User {
   email: string;
   fullName: string;
   role: UserRole;
+  tenant: string;
   customerId: number | null;
   customerNumber: string | null;
   kycStatus: KycStatus | null;
@@ -137,6 +139,7 @@ export interface FundOrder {
   units: number | null;
   nav: number | null;
   status: FundOrderStatus;
+  statusReason: string | null;
   createdAt: string;
   executedAt: string | null;
 }

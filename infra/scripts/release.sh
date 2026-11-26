@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Release helpers used by .github/workflows/deploy.yml and run-job.yml. Needs AWS credentials and these env vars:
+# Release helpers used by .github/workflows/deploy.yml and run-job.yml (multi-tenant: ALC, ARC). Needs AWS credentials and these env vars:
 #   STACK_NAME, AWS_REGION   (ACCOUNT_ID, VPC_ID, SUBNET_IDS, ARTIFACTS_BUCKET, CFN_ROLE_ARN are resolved by `env`)
 # Usage: release.sh <command> [args]
 set -euo pipefail
@@ -102,59 +102,90 @@ cmd_run_task() {
   log "$name finished OK"
 }
 
-# publish_web <release>: copies the release's three portal builds to their buckets and writes each config.json.
+TENANTS=(alc arc)
+tenant_code() { tr '[:lower:]' '[:upper:]' <<< "$1"; }
+tenant_name() { case $1 in alc) echo "Alpha Capital";; arc) echo "Al Rajhi Capital";; esac; }
+tenant_accent() { case $1 in alc) echo "#2563eb";; arc) echo "#0d9488";; esac; }
+cap() { echo "$(tr '[:lower:]' '[:upper:]' <<< "${1:0:1}")${1:1}"; }
+
+# publish_web <release>: copies the release's three portal builds to their buckets (shared by the tenants) and writes
+# one config.<tenant>.json per tenant; each tenant's CloudFront distributions serve theirs as /config.json.
 cmd_publish_web() {
-  local release=$1 tmp onboarding customer backoffice
-  onboarding=$(output OnboardingUrl); customer=$(output CustomerUrl); backoffice=$(output BackofficeUrl)
+  local release=$1 tmp
   tmp=$(mktemp -d)
   for app in "${APPS[@]}"; do
-    local key bucket dist
-    key=$(tr '[:lower:]' '[:upper:]' <<< "${app:0:1}")${app:1}
-    bucket=$(output "${key}Bucket"); dist=$(output "${key}DistributionId")
+    local bucket
+    bucket=$(output "$(cap "$app")Bucket")
     aws s3 cp "s3://$ARTIFACTS_BUCKET/releases/$release/web/$app.zip" "$tmp/$app.zip" --quiet
     mkdir -p "$tmp/$app" && unzip -q -o "$tmp/$app.zip" -d "$tmp/$app"
-    printf '{\n  "apiBaseUrl": "/api",\n  "release": "%s",\n  "apps": { "onboarding": "%s", "customer": "%s", "backoffice": "%s" }\n}\n' \
-      "$release" "$onboarding" "$customer" "$backoffice" > "$tmp/$app/config.json"
-    # Hashed bundles can be cached forever; index.html and config.json must always be revalidated.
-    aws s3 sync "$tmp/$app" "s3://$bucket" --delete --exclude index.html --exclude config.json \
+    for t in "${TENANTS[@]}"; do
+      local T; T=$(cap "$t")
+      cat > "$tmp/$app/config.$t.json" <<JSON
+{
+  "apiBaseUrl": "/api",
+  "release": "$release",
+  "tenant": { "code": "$(tenant_code "$t")", "name": "$(tenant_name "$t")", "accent": "$(tenant_accent "$t")" },
+  "apps": { "onboarding": "$(output "${T}OnboardingUrl")", "customer": "$(output "${T}CustomerUrl")", "backoffice": "$(output "${T}BackofficeUrl")" }
+}
+JSON
+    done
+    rm -f "$tmp/$app/config.json"
+    # Hashed bundles can be cached forever; index.html and the config files must always be revalidated.
+    aws s3 sync "$tmp/$app" "s3://$bucket" --delete --exclude index.html --exclude 'config*.json' \
       --cache-control "public,max-age=31536000,immutable" --quiet
     aws s3 cp "$tmp/$app/index.html" "s3://$bucket/index.html" --cache-control no-cache --quiet
-    aws s3 cp "$tmp/$app/config.json" "s3://$bucket/config.json" --cache-control no-cache --quiet
-    aws cloudfront create-invalidation --distribution-id "$dist" --paths "/index.html" "/config.json" >/dev/null
-    log "Published $app ($release) to $bucket"
+    for t in "${TENANTS[@]}"; do
+      aws s3 cp "$tmp/$app/config.$t.json" "s3://$bucket/config.$t.json" --cache-control no-cache --quiet
+      aws cloudfront create-invalidation --distribution-id "$(output "$(cap "$t")$(cap "$app")DistributionId")" --paths "/index.html" "/config*" >/dev/null
+    done
+    log "Published $app ($release) to $bucket for ${TENANTS[*]}"
   done
   rm -rf "$tmp"
 }
 
-# smoke <release>: every portal serves this release; every service is healthy on this release; the DB answers.
+# smoke <release>: for every tenant, every portal serves this release and that tenant's config; every service is
+# healthy on this release through the tenant's URL; the tenant sees only its own funds (from its database).
 cmd_smoke() {
-  local release=$1 base ok
-  base=$(output BackofficeUrl)
+  local release=$1 ok
   for attempt in $(seq 1 10); do
     ok=1
-    for app in "${APPS[@]}"; do
-      local key url
-      key=$(tr '[:lower:]' '[:upper:]' <<< "${app:0:1}")${app:1}
-      url=$(output "${key}Url")
-      curl -fsS "$url/" | grep -q '<app-root' || { echo "$app: index not served"; ok=0; }
-      curl -fsS "$url/config.json" | grep -q "\"$release\"" || { echo "$app: config.json is not release $release yet"; ok=0; }
-    done
-    for svc in auth kyc cash orders; do
-      local health
-      if ! health=$(curl -fsS "$base/api/$svc/health"); then echo "$svc: health check failed"; ok=0; continue; fi
-      # Services built after release ids were added report theirs; it must match what we deployed.
-      if grep -q '"release"' <<< "$health" && ! grep -q "\"$release\"" <<< "$health"; then
-        echo "$svc: still serving $(sed -E 's/.*"release":"([^"]*)".*/\1/' <<< "$health")"; ok=0
+    for t in "${TENANTS[@]}"; do
+      local T code base; T=$(cap "$t"); code=$(tenant_code "$t"); base=$(output "${T}BackofficeUrl")
+      for app in "${APPS[@]}"; do
+        local url config; url=$(output "${T}$(cap "$app")Url")
+        curl -fsS "$url/" | grep -q '<app-root' || { echo "$code $app: index not served"; ok=0; }
+        config=$(curl -fsS "$url/config.json" || true)
+        grep -q "\"$release\"" <<< "$config" || { echo "$code $app: config.json is not release $release yet"; ok=0; }
+        grep -q "\"code\": \"$code\"" <<< "$config" || { echo "$code $app: config.json is not for tenant $code"; ok=0; }
+      done
+      local multitenant=0
+      for svc in auth kyc cash orders; do
+        local health
+        if ! health=$(curl -fsS "$base/api/$svc/health"); then echo "$code $svc: health check failed"; ok=0; continue; fi
+        # Services built after release ids were added report theirs; it must match what we deployed.
+        if grep -q '"release"' <<< "$health" && ! grep -q "\"$release\"" <<< "$health"; then
+          echo "$code $svc: still serving $(sed -E 's/.*"release":"([^"]*)".*//' <<< "$health")"; ok=0
+        fi
+        grep -q '"tenants"' <<< "$health" && multitenant=1
+      done
+      local funds; funds=$(curl -fsS "$base/api/orders/funds" || true)
+      grep -q '"code"' <<< "$funds" || { echo "$code orders: funds query failed (database?)"; ok=0; }
+      # Multi-tenant releases: each tenant sees only its own funds (ALC funds start AL, ARC funds start AR).
+      if [ $multitenant = 1 ]; then
+        local prefix=${code:0:2} other; other=$([ "$code" = ALC ] && echo AR || echo AL)
+        grep -q "\"code\":\"$prefix" <<< "$funds" || { echo "$code orders: no $code funds returned"; ok=0; }
+        if grep -q "\"code\":\"$other" <<< "$funds"; then echo "$code orders: another tenant's funds returned!"; ok=0; fi
       fi
     done
-    curl -fsS "$base/api/orders/funds" | grep -q '"code"' || { echo "orders: funds query failed (database?)"; ok=0; }
-    if [ $ok = 1 ]; then log "Smoke test passed for $release"; return 0; fi
+    if [ $ok = 1 ]; then log "Smoke test passed for $release (tenants: ${TENANTS[*]})"; return 0; fi
     echo "Smoke attempt $attempt failed; retrying in 15s..."; sleep 15
   done
   for svc in auth kyc cash orders; do
-    echo "---- recent $svc errors ----"
-    aws logs filter-log-events --log-group-name "/aws/lambda/$STACK_NAME-$svc" --start-time $(( ($(date +%s) - 900) * 1000 )) \
-      --filter-pattern '?fail ?Exception ?error' --query 'events[-15:].message' --output text 2>/dev/null || true
+    for fn in "$svc" "$svc-events"; do
+      echo "---- recent $fn errors ----"
+      aws logs filter-log-events --log-group-name "/aws/lambda/$STACK_NAME-$fn" --start-time $(( ($(date +%s) - 900) * 1000 )) \
+        --filter-pattern '?fail ?Exception ?error' --query 'events[-15:].message' --output text 2>/dev/null || true
+    done
   done
   return 1
 }
@@ -162,14 +193,15 @@ cmd_smoke() {
 cmd_summary() {
   local release=$1
   {
-    echo "### OMS internal environment — release \`$release\`"
-    echo "| Portal | URL |"
-    echo "|---|---|"
-    echo "| Customer onboarding (KYC) | $(output OnboardingUrl) |"
-    echo "| Customer OMS | $(output CustomerUrl) |"
-    echo "| Back office | $(output BackofficeUrl) |"
+    echo "### OMS internal environment - release \`$release\`"
+    echo "| Tenant | Onboarding (KYC) | Customer OMS | Back office |"
+    echo "|---|---|---|---|"
+    for t in "${TENANTS[@]}"; do
+      local T; T=$(cap "$t")
+      echo "| $(tenant_code "$t") $(tenant_name "$t") | $(output "${T}OnboardingUrl") | $(output "${T}CustomerUrl") | $(output "${T}BackofficeUrl") |"
+    done
     echo
-    echo "Back-office login: \`admin@oms.local\`, password in Secrets Manager \`$(output AdminSecretName)\`."
+    echo "Back-office logins: \`admin@alc.local\` / \`admin@arc.local\`, passwords in Secrets Manager \`$(output AlcAdminSecretName)\` / \`$(output ArcAdminSecretName)\`."
   } >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
 }
 

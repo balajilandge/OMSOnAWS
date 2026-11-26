@@ -16,7 +16,7 @@ import { ApiService, Badge, JobRun, errorMessage } from '@oms/shared';
       <table>
         <thead><tr><th>#</th><th>Job</th><th>Status</th><th class="num">Items</th><th>Summary</th><th>Started</th><th>Finished</th></tr></thead>
         <tbody>
-          @for (j of runs(); track j.id) {
+          @for (j of runs(); track j.jobName + j.id) {
             <tr><td>{{ j.id }}</td><td>{{ j.jobName }}</td><td><oms-badge [value]="j.status" /></td><td class="num">{{ j.itemsProcessed }}</td>
               <td class="small">{{ j.message }}</td><td class="small">{{ j.startedAt | date: 'medium' }}</td><td class="small">{{ j.finishedAt | date: 'mediumTime' }}</td></tr>
           } @empty { <tr><td colspan="7" class="muted">No job runs yet.</td></tr> }

@@ -1,7 +1,7 @@
 import { Component, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { ApiService, AuthStore, errorMessage } from '@oms/shared';
+import { APP_CONFIG, ApiService, AuthStore, errorMessage } from '@oms/shared';
 
 /** Step 1: create the login. Steps 2-3 (KYC details, review) follow. */
 @Component({
@@ -9,7 +9,7 @@ import { ApiService, AuthStore, errorMessage } from '@oms/shared';
   imports: [ReactiveFormsModule, RouterLink],
   template: `
     <section class="hero">
-      <h1>Invest in Alpha funds</h1>
+      <h1>Invest with {{ tenantName }}</h1>
       <p>Open your investment account in three steps. It takes about five minutes.</p>
     </section>
     <div class="steps">
@@ -31,6 +31,7 @@ import { ApiService, AuthStore, errorMessage } from '@oms/shared';
   `,
 })
 export class Register {
+  protected readonly tenantName = inject(APP_CONFIG).tenant.name;
   private readonly api = inject(ApiService);
   private readonly auth = inject(AuthStore);
   private readonly router = inject(Router);

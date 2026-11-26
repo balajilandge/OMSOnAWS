@@ -1,13 +1,13 @@
 import { Component, inject } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { AuthStore, ReleaseTag } from '@oms/shared';
+import { APP_CONFIG, AuthStore, ReleaseTag } from '@oms/shared';
 
 @Component({
   selector: 'app-root',
   imports: [ReleaseTag, RouterOutlet, RouterLink, RouterLinkActive],
   template: `
     <header class="topbar">
-      <a class="brand" routerLink="/">Alpha Invest</a>
+      <a class="brand" routerLink="/">{{ tenant.name }} <small>Investor portal</small></a>
       <nav>
         @if (auth.user()) {
           <a routerLink="/portfolio" routerLinkActive="active">Portfolio</a>
@@ -27,6 +27,7 @@ import { AuthStore, ReleaseTag } from '@oms/shared';
   `,
 })
 export class App {
+  protected readonly tenant = inject(APP_CONFIG).tenant;
   protected readonly auth = inject(AuthStore);
   private readonly router = inject(Router);
 

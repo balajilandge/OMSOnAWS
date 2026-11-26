@@ -1,12 +1,13 @@
 using System.ComponentModel.DataAnnotations;
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
-using Oms.Core.Data;
+using Oms.Core.Auth;
 using Oms.Core.Domain;
+using Oms.Core.Messaging;
+using Oms.Core.Tenancy;
 using Oms.ServiceDefaults;
 
 namespace Oms.Auth.Api.Controllers;
@@ -24,14 +25,24 @@ public record CreateBackOfficeUserRequest(
     [Required, EmailAddress, MaxLength(256)] string Email,
     [Required, MinLength(8), MaxLength(100)] string Password);
 
-public record UserDto(int Id, string Email, string FullName, UserRole Role, int? CustomerId, string? CustomerNumber, KycStatus? KycStatus);
+public record UserDto(int Id, string Email, string FullName, UserRole Role, string Tenant, int? CustomerId, string? CustomerNumber, KycStatus? KycStatus);
 public record AuthResponse(string Token, DateTime ExpiresAt, UserDto User);
+public record TenantDto(string Code, string Name);
 
+/// <summary>Logins for every tenant. Users are scoped to the tenant of the portal they use (X-Oms-Tenant / token).</summary>
 [ApiController]
 [Route("api/auth")]
-public class AuthController(OmsDbContext db, JwtOptions jwt) : ControllerBase
+public class AuthController(AuthDbContext db, JwtOptions jwt, IEventPublisher events, ITenantContext tenant) : ControllerBase
 {
-    /// <summary>Customer self-registration (the onboarding app's first step).</summary>
+    /// <summary>The tenant this request is for (from the portal URL).</summary>
+    [HttpGet("tenant"), AllowAnonymous]
+    public TenantDto CurrentTenant()
+    {
+        var t = Tenants.Find(tenant.Tenant)!;
+        return new TenantDto(t.Code, t.Name);
+    }
+
+    /// <summary>Customer self-registration (the onboarding app's first step). Raises CustomerRegistered for the KYC service.</summary>
     [HttpPost("register"), AllowAnonymous]
     public async Task<ActionResult<AuthResponse>> Register(RegisterRequest req)
     {
@@ -39,14 +50,25 @@ public class AuthController(OmsDbContext db, JwtOptions jwt) : ControllerBase
         if (await db.Users.AnyAsync(u => u.Email == email) || await db.Customers.AnyAsync(c => c.Email == email))
             return Conflict(new ProblemDetails { Status = 409, Title = "An account with this email already exists." });
 
-        var customer = new Customer { FullName = req.FullName.Trim(), Email = email, Phone = req.Phone?.Trim() };
-        var user = new AppUser
+        // The event needs the generated customer id, so save twice inside one transaction (user + event, or neither).
+        var hash = PasswordHasher.Hash(req.Password);
+        var (user, customer) = await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
-            Email = email, FullName = customer.FullName, Role = UserRole.Customer,
-            Customer = customer, PasswordHash = PasswordHasher.Hash(req.Password), LastLoginAt = DateTime.UtcNow,
-        };
-        db.Users.Add(user);
-        await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+            await using var tx = await db.Database.BeginTransactionAsync();
+            var customer = new Customer { FullName = req.FullName.Trim(), Email = email, Phone = req.Phone?.Trim() };
+            var user = new AppUser
+            {
+                Email = email, FullName = customer.FullName, Role = UserRole.Customer,
+                Customer = customer, PasswordHash = hash, LastLoginAt = DateTime.UtcNow,
+            };
+            db.Users.Add(user);
+            await db.SaveChangesAsync();
+            events.Publish(new CustomerRegistered(customer.Id, customer.FullName, customer.Email, customer.Phone));
+            await db.SaveChangesAsync();
+            await tx.CommitAsync();
+            return (user, customer);
+        });
         return Ok(Issue(user, customer));
     }
 
@@ -89,7 +111,7 @@ public class AuthController(OmsDbContext db, JwtOptions jwt) : ControllerBase
     }
 
     private static UserDto ToDto(AppUser u, Customer? c) =>
-        new(u.Id, u.Email, u.FullName, u.Role, u.CustomerId, c?.CustomerNumber, c?.KycStatus);
+        new(u.Id, u.Email, u.FullName, u.Role, u.TenantId, u.CustomerId, c?.CustomerNumber, c?.KycStatus);
 
     private AuthResponse Issue(AppUser user, Customer? customer)
     {
@@ -97,6 +119,7 @@ public class AuthController(OmsDbContext db, JwtOptions jwt) : ControllerBase
         var claims = new Dictionary<string, object>
         {
             [OmsClaims.UserId] = user.Id.ToString(),
+            [OmsClaims.Tenant] = user.TenantId,
             [OmsClaims.Email] = user.Email,
             [OmsClaims.Name] = user.FullName,
             [OmsClaims.Role] = user.Role.ToString(),

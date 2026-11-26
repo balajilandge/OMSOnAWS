@@ -2,14 +2,14 @@ import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
 import { catchError, throwError } from 'rxjs';
+import { APP_CONFIG } from './config';
 import { AuthResponse, User, UserRole } from './models';
 
-const STORAGE_KEY = 'oms.session';
-
-/** The signed-in session for this portal (each portal is its own origin, so sessions are separate). */
+/** The signed-in session for this portal and tenant (each portal is its own origin; tenants never share a session). */
 @Injectable({ providedIn: 'root' })
 export class AuthStore {
-  private readonly state = signal<AuthResponse | null>(AuthStore.load());
+  private readonly key = `oms.session.${inject(APP_CONFIG).tenant.code}`;
+  private readonly state = signal<AuthResponse | null>(this.load());
   readonly user = computed(() => this.state()?.user ?? null);
 
   token(): string | null {
@@ -27,18 +27,18 @@ export class AuthStore {
   }
 
   signOut() {
-    try { localStorage.removeItem(STORAGE_KEY); } catch { /* storage unavailable */ }
+    try { localStorage.removeItem(this.key); } catch { /* storage unavailable */ }
     this.state.set(null);
   }
 
   private save(s: AuthResponse) {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(s)); } catch { /* storage unavailable */ }
+    try { localStorage.setItem(this.key, JSON.stringify(s)); } catch { /* storage unavailable */ }
     this.state.set(s);
   }
 
-  private static load(): AuthResponse | null {
+  private load(): AuthResponse | null {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(this.key);
       return raw ? (JSON.parse(raw) as AuthResponse) : null;
     } catch {
       return null;
@@ -46,15 +46,21 @@ export class AuthStore {
   }
 }
 
-/** Adds the bearer token; on 401 for a signed-in user, signs out and returns to the login page. */
+/**
+ * API calls carry the tenant (X-Oms-Tenant; on AWS CloudFront also sets it from the URL) and the bearer token.
+ * On 401/403 for a signed-in user (expired, or a sign-in from another tenant), signs out and returns to the login page.
+ */
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const store = inject(AuthStore);
   const router = inject(Router);
+  const config = inject(APP_CONFIG);
   const token = store.token();
-  const request = token ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req;
-  return next(request).pipe(
+  const headers: Record<string, string> = {};
+  if (req.url.startsWith(config.apiBaseUrl)) headers['X-Oms-Tenant'] = config.tenant.code;
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  return next(req.clone({ setHeaders: headers })).pipe(
     catchError((err: unknown) => {
-      if (err instanceof HttpErrorResponse && err.status === 401 && token) {
+      if (err instanceof HttpErrorResponse && (err.status === 401 || err.status === 403) && token) {
         store.signOut();
         void router.navigate(['/login']);
       }

@@ -1,15 +1,15 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using Oms.Core.Data;
+using Oms.Core.Cash;
 using Oms.Core.Domain;
 
 namespace Oms.Jobs;
 
 /// <summary>
-/// ANB cash deposit job. In production this would read ANB's incoming-transfer statement; here the "bank" confirms
-/// each pending deposit notification. A bank reference starting with REJECT simulates an unmatched transfer.
+/// ANB cash deposit job (Cash database). In production this would read ANB's incoming-transfer statement; here the
+/// "bank" confirms each pending deposit notification. A bank reference starting with REJECT simulates an unmatched transfer.
 /// </summary>
-public class AnbCashDepositJob(OmsDbContext db, ILogger<AnbCashDepositJob> logger) : IBatchJob
+public class AnbCashDepositJob(CashDbContext db, ILogger<AnbCashDepositJob> logger) : IBatchJob
 {
     public const string Name = "anb-cash-deposit";
 
@@ -31,7 +31,7 @@ public class AnbCashDepositJob(OmsDbContext db, ILogger<AnbCashDepositJob> logge
                 rejected++;
                 continue;
             }
-            Trading.Post(r.CashAccount, CashTransactionType.Deposit, r.Amount, $"ANB {r.BankReference}", now);
+            CashLedger.Post(r.CashAccount, CashTransactionType.Deposit, r.Amount, $"ANB {r.BankReference}", now);
             r.Status = CashRequestStatus.Completed;
             r.Notes = "Matched to ANB statement.";
             credited++;
@@ -43,8 +43,8 @@ public class AnbCashDepositJob(OmsDbContext db, ILogger<AnbCashDepositJob> logge
     }
 }
 
-/// <summary>ANB withdrawals job: "sends" each pending withdrawal to ANB and debits the reserved cash.</summary>
-public class AnbWithdrawalsJob(OmsDbContext db, ILogger<AnbWithdrawalsJob> logger) : IBatchJob
+/// <summary>ANB withdrawals job (Cash database): "sends" each pending withdrawal to ANB and debits the reserved cash.</summary>
+public class AnbWithdrawalsJob(CashDbContext db, ILogger<AnbWithdrawalsJob> logger) : IBatchJob
 {
     public const string Name = "anb-withdrawals";
 
@@ -60,7 +60,7 @@ public class AnbWithdrawalsJob(OmsDbContext db, ILogger<AnbWithdrawalsJob> logge
             var now = DateTime.UtcNow;
             var bankRef = $"ANBW{now:yyMMddHHmmss}{r.Id:D5}";
             r.CashAccount.Reserved -= r.Amount;
-            Trading.Post(r.CashAccount, CashTransactionType.Withdrawal, -r.Amount, bankRef, now);
+            CashLedger.Post(r.CashAccount, CashTransactionType.Withdrawal, -r.Amount, bankRef, now);
             r.Status = CashRequestStatus.Completed;
             r.BankReference = bankRef;
             r.Notes = $"Paid to {r.Iban}.";

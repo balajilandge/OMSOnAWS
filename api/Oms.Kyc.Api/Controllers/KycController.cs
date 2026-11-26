@@ -1,9 +1,11 @@
 using System.ComponentModel.DataAnnotations;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using Oms.Core.Data;
 using Oms.Core.Domain;
+using Oms.Core.Kyc;
+using Oms.Core.Messaging;
 using Oms.ServiceDefaults;
 
 namespace Oms.Kyc.Api.Controllers;
@@ -27,13 +29,13 @@ public record KycApplicationDto(
 
 public record MyKycDto(KycStatus KycStatus, KycApplicationDto? Application);
 
-public record CustomerDto(
-    int Id, string CustomerNumber, string FullName, string Email, string? Phone, KycStatus KycStatus,
-    DateTime CreatedAt, string? AccountNumber, decimal? CashBalance, decimal? CashAvailable);
+public record CustomerDto(int Id, string CustomerNumber, string FullName, string Email, string? Phone, KycStatus KycStatus, DateTime CreatedAt);
+
+public record KycStatsDto(int Customers, int KycPending);
 
 [ApiController]
 [Route("api/kyc")]
-public class KycController(OmsDbContext db) : ControllerBase
+public class KycController(KycDbContext db, IEventPublisher events) : ControllerBase
 {
     // ---------- Customer (onboarding app) ----------
 
@@ -41,7 +43,7 @@ public class KycController(OmsDbContext db) : ControllerBase
     public async Task<ActionResult<MyKycDto>> Mine()
     {
         var customer = await db.Customers.FindAsync(User.CustomerId());
-        if (customer is null) return NotFound();
+        if (customer is null) return new MyKycDto(KycStatus.NotSubmitted, null);   // CustomerRegistered not processed yet
         var latest = await Applications().Where(a => a.CustomerId == customer.Id).OrderByDescending(a => a.Id).FirstOrDefaultAsync();
         return new MyKycDto(customer.KycStatus, latest is null ? null : ToDto(latest));
     }
@@ -50,7 +52,17 @@ public class KycController(OmsDbContext db) : ControllerBase
     public async Task<ActionResult<MyKycDto>> Submit(KycSubmission req)
     {
         var customer = await db.Customers.FindAsync(User.CustomerId());
-        if (customer is null) return NotFound();
+        if (customer is null)
+        {
+            // Submitted before the CustomerRegistered event arrived: create the record from the token; the event updates it later.
+            customer = new Customer
+            {
+                Id = User.CustomerId(),
+                FullName = User.FindFirstValue(OmsClaims.Name) ?? "",
+                Email = User.FindFirstValue(OmsClaims.Email) ?? "",
+            };
+            db.Customers.Add(customer);
+        }
         if (customer.KycStatus is KycStatus.Pending or KycStatus.Approved)
             throw new BusinessRuleException($"Your KYC is already {customer.KycStatus.ToString().ToLowerInvariant()}.");
         if (req.DateOfBirth > DateOnly.FromDateTime(DateTime.UtcNow.AddYears(-18)))
@@ -64,6 +76,7 @@ public class KycController(OmsDbContext db) : ControllerBase
             AnnualIncome = req.AnnualIncome,
         });
         customer.KycStatus = KycStatus.Pending;
+        events.Publish(new KycStatusChanged(customer.Id, customer.FullName, customer.Email, KycStatus.Pending));
         await db.SaveChangesAsync();
         return await Mine();
     }
@@ -85,7 +98,7 @@ public class KycController(OmsDbContext db) : ControllerBase
         return a is null ? NotFound() : ToDto(a);
     }
 
-    /// <summary>Approves the application and opens the customer's cash account.</summary>
+    /// <summary>Approves the application. KycStatusChanged lets the Cash service open the account and Orders allow trading.</summary>
     [HttpPost("applications/{id:int}/approve"), Authorize(Policies.BackOffice)]
     public async Task<ActionResult<KycApplicationDto>> Approve(int id, ReviewRequest req) =>
         await Review(id, approve: true, req.Notes);
@@ -100,13 +113,17 @@ public class KycController(OmsDbContext db) : ControllerBase
     [HttpGet("customers"), Authorize(Policies.BackOffice)]
     public async Task<IEnumerable<CustomerDto>> Customers([FromQuery] string? search)
     {
-        var q = db.Customers.Include(c => c.CashAccount).AsQueryable();
+        var q = db.Customers.AsQueryable();
         if (!string.IsNullOrWhiteSpace(search))
             q = q.Where(c => c.FullName.Contains(search) || c.Email.Contains(search));
         var list = await q.OrderByDescending(c => c.CreatedAt).Take(500).ToListAsync();
-        return list.Select(c => new CustomerDto(c.Id, c.CustomerNumber, c.FullName, c.Email, c.Phone, c.KycStatus, c.CreatedAt,
-            c.CashAccount?.AccountNumber, c.CashAccount?.Balance, c.CashAccount?.Available));
+        return list.Select(c => new CustomerDto(c.Id, c.CustomerNumber, c.FullName, c.Email, c.Phone, c.KycStatus, c.CreatedAt));
     }
+
+    [HttpGet("admin/stats"), Authorize(Policies.BackOffice)]
+    public async Task<KycStatsDto> Stats() => new(
+        await db.Customers.CountAsync(),
+        await db.KycApplications.CountAsync(a => a.Status == KycApplicationStatus.Pending));
 
     private async Task<ActionResult<KycApplicationDto>> Review(int id, bool approve, string? notes)
     {
@@ -119,9 +136,7 @@ public class KycController(OmsDbContext db) : ControllerBase
         a.ReviewedBy = User.Identity?.Name;
         a.ReviewedAt = DateTime.UtcNow;
         a.Customer.KycStatus = approve ? KycStatus.Approved : KycStatus.Rejected;
-        if (approve && !await db.CashAccounts.AnyAsync(c => c.CustomerId == a.CustomerId))
-            db.CashAccounts.Add(new CashAccount { CustomerId = a.CustomerId });
-
+        events.Publish(new KycStatusChanged(a.CustomerId, a.Customer.FullName, a.Customer.Email, a.Customer.KycStatus));
         await db.SaveChangesAsync();
         return ToDto(a);
     }

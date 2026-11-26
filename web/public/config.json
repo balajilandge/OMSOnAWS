@@ -1,5 +1,22 @@
 {
   "apiBaseUrl": "/api",
+  "tenant": {
+    "code": "ALC",
+    "name": "Alpha Capital",
+    "accent": "#2563eb"
+  },
+  "tenants": [
+    {
+      "code": "ALC",
+      "name": "Alpha Capital",
+      "accent": "#2563eb"
+    },
+    {
+      "code": "ARC",
+      "name": "Al Rajhi Capital",
+      "accent": "#0d9488"
+    }
+  ],
   "apps": {
     "onboarding": "http://localhost:4201",
     "customer": "http://localhost:4202",
