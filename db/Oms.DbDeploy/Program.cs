@@ -81,11 +81,18 @@ static class Deploy
             EXEC (@sql);
             """, login, password);
 
+        // EXEC (...) only accepts variables and literals, so each dynamic statement is built in @sql first.
         await Execute(AdminConnection(config, service), """
+            DECLARE @user sysname = QUOTENAME(@login), @sql nvarchar(max);
             IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = @login)
-                EXEC (N'CREATE USER ' + QUOTENAME(@login) + N' FOR LOGIN ' + QUOTENAME(@login));
-            EXEC (N'ALTER ROLE db_datareader ADD MEMBER ' + QUOTENAME(@login));
-            EXEC (N'ALTER ROLE db_datawriter ADD MEMBER ' + QUOTENAME(@login));
+            BEGIN
+                SET @sql = N'CREATE USER ' + @user + N' FOR LOGIN ' + @user;
+                EXEC (@sql);
+            END
+            SET @sql = N'ALTER ROLE db_datareader ADD MEMBER ' + @user;
+            EXEC (@sql);
+            SET @sql = N'ALTER ROLE db_datawriter ADD MEMBER ' + @user;
+            EXEC (@sql);
             """, login, password);
         Console.WriteLine($"{Database(service)}: login {login} has read/write access");
     }
