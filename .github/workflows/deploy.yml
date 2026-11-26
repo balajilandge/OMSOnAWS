@@ -97,6 +97,7 @@ jobs:
       - name: Build database package (idempotent SQL script for review)
         run: |
           dotnet tool restore
+          dotnet restore db/Oms.DbDeploy   # dotnet-ef 10 no longer restores before reading project metadata
           mkdir -p out/db
           dotnet ef migrations script --idempotent -p api/Oms.Core -s db/Oms.DbDeploy -o out/db/oms-db.sql
           dotnet ef migrations list -p api/Oms.Core -s db/Oms.DbDeploy --no-connect > out/db/migrations.txt
