@@ -53,22 +53,29 @@ public class CashRequest : ITenantEntity
     public DateTime? ProcessedAt { get; set; }
 }
 
-public enum ReservationStatus { Active, Consumed, Released, Cancelled }
+/// <summary>
+/// Active → Consumed (debited) or Released; Failed = could not be reserved; Cancelled = a release that arrived before
+/// the reserve command (tombstone); Credited = sell proceeds paid.
+/// </summary>
+public enum ReservationStatus { Active, Consumed, Released, Cancelled, Failed, Credited }
 
 /// <summary>
-/// Cash held for one buy order (from the Orders service). Also records cancellations that arrive before the order
-/// itself (<see cref="ReservationStatus.Cancelled"/>), since events can arrive in any order.
+/// Cash side of one order's saga, keyed by order id: the hold for a buy order (and its debit), or the credit for a sell
+/// order. It makes every saga command idempotent: a re-sent command gets the same reply instead of moving money twice.
 /// </summary>
 public class CashReservation : ITenantEntity
 {
     public int Id { get; set; }
     public string TenantId { get; set; } = "";
+    public Guid? SagaId { get; set; }
     public int OrderId { get; set; }
     public string OrderNumber { get; set; } = "";
+    public OrderSide Side { get; set; } = OrderSide.Buy;
     public int CustomerId { get; set; }
     public int? CashAccountId { get; set; }
     public decimal Amount { get; set; }
     public ReservationStatus Status { get; set; }
+    public string? Reason { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? ClosedAt { get; set; }
 }
@@ -107,6 +114,7 @@ public class CashDbContext(DbContextOptions<CashDbContext> options, ITenantConte
         {
             e.HasIndex(x => new { x.TenantId, x.OrderId }).IsUnique();
             e.Property(x => x.OrderNumber).HasMaxLength(20);
+            e.Property(x => x.Reason).HasMaxLength(500);
         });
         b.Entity<JobRun>(e =>
         {

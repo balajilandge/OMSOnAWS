@@ -13,8 +13,9 @@ public enum OrderSide { Buy, Sell }
 /// <summary>
 /// Buy orders start as <see cref="AwaitingCash"/> until the Cash service confirms the reservation (then
 /// <see cref="Pending"/>) or turns it down (<see cref="Rejected"/>). Sell orders start as <see cref="Pending"/>.
+/// <see cref="Failed"/> = executed, but the cash settlement failed and the order saga undid the execution.
 /// </summary>
-public enum FundOrderStatus { AwaitingCash, Pending, Executed, Cancelled, Rejected }
+public enum FundOrderStatus { AwaitingCash, Pending, Executed, Cancelled, Rejected, Failed }
 
 public enum JobRunStatus { Running, Succeeded, Failed }
 

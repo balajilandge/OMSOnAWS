@@ -5,14 +5,14 @@ import { APP_CONFIG } from './config';
 import {
   AuthResponse, BackOfficeDashboard, CashAccount, CashRequest, CashRequestStatus, CashRequestType, CustomerSummary, Fund,
   FundOrder, FundOrderStatus, FundUpsert, JobRun, KycApplication, KycApplicationStatus, KycSubmission, MyCash, MyKyc,
-  PlaceOrder, Portfolio, Register, User,
+  OrderSaga, PlaceOrder, Portfolio, Register, User,
 } from './models';
 
 type KycCustomer = Omit<CustomerSummary, 'accountNumber' | 'cashBalance' | 'cashAvailable'>;
 interface OrdersPortfolio { currency: string; holdingsValue: number; holdings: Portfolio['holdings']; recentOrders: FundOrder[] }
 interface KycStats { customers: number; kycPending: number }
 interface CashStats { depositsPending: number; withdrawalsPending: number; cashHeld: number; recentJobs: JobRun[] }
-interface OrdersDashboard { ordersPending: number; assetsUnderManagement: number; recentOrders: FundOrder[]; recentJobs: JobRun[] }
+interface OrdersDashboard { ordersPending: number; sagasNeedingAttention: number; assetsUnderManagement: number; recentOrders: FundOrder[]; recentJobs: JobRun[] }
 
 const newestFirst = (a: JobRun, b: JobRun) => b.startedAt.localeCompare(a.startedAt);
 
@@ -86,6 +86,8 @@ export class ApiService {
   allOrders(filter: { status?: FundOrderStatus | ''; search?: string } = {}) {
     return this.http.get<FundOrder[]>(`${this.base}/orders/admin/orders`, { params: this.params(filter) });
   }
+  /** The order's saga log (cash steps orchestrated with the Cash service). */
+  orderSaga(orderId: number) { return this.http.get<OrderSaga>(`${this.base}/orders/admin/orders/${orderId}/saga`); }
   /** Back-office overview from the KYC, Cash and Orders services. */
   dashboard() {
     return forkJoin([
@@ -96,6 +98,7 @@ export class ApiService {
       customers: k.customers,
       kycPending: k.kycPending,
       ordersPending: o.ordersPending,
+      sagasNeedingAttention: o.sagasNeedingAttention,
       depositsPending: c.depositsPending,
       withdrawalsPending: c.withdrawalsPending,
       cashHeld: c.cashHeld,

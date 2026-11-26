@@ -39,9 +39,24 @@ The four databases (`OmsAuth`, `OmsKyc`, `OmsCash`, `OmsOrders`) share one RDS i
 |---|---|---|
 | `CustomerRegistered` | Auth → KYC | KYC customer record |
 | `KycStatusChanged` | KYC → Auth, Cash, Orders | Auth shows the status; on approval Cash opens the account and Orders allows trading |
-| `OrderPlaced` | Orders → Cash | Reserve the buy amount → `CashReserved` (order becomes Pending) or `CashReservationFailed` (Rejected) |
-| `OrderCancelled` | Orders → Cash | Release the reservation (handled even if it arrives before `OrderPlaced`) |
-| `OrderExecuted` | Orders (APX sync) → Cash | Settle: buy debits the reserved cash; sell credits the proceeds |
+
+### Order saga (Orders → Cash)
+
+The Fund Orders service checks balances and moves cash only through the Cash service, using an **orchestrated saga**. `OrderSagaOrchestrator` in `api/Oms.Core/Orders/OrderSaga.cs` keeps one `OrderSagas` row per order, plus an `OrderSagaSteps` log. It sends commands to Cash and reacts to Cash's replies:
+
+| Step | Command (Orders → Cash) | Replies (Cash → Orders) | Effect |
+|---|---|---|---|
+| Place buy | `ReserveCash` | `CashReserved` / `CashReservationFailed` | Balance check and hold. The order goes from AwaitingCash to Pending, or is Rejected with the reason. |
+| APX executes buy | `CaptureCash` | `CashCaptured` / `CashCaptureFailed` | Debits the hold. If the debit fails, the saga **compensates**: it undoes the holding, marks the order Failed and sends `ReleaseCash`. |
+| APX executes sell | `CreditCash` | `CashCredited` / `CashCreditFailed` | Credits the proceeds. If the credit fails, the saga **compensates**: it returns the units and marks the order Failed. |
+| Cancel / unwind | `ReleaseCash` | `CashReleased` | Releases the hold. A release that arrives before the reserve leaves a tombstone, so a late reserve is refused. |
+
+- **Idempotent on the Cash side.** Cash handles every command idempotently per order (its `Reservations` row), so re-sending a command never moves money twice.
+- **Timeouts.** Each waiting step has a 2-minute deadline. The outbox sweep (every 5 s locally, every 5 min on AWS) re-sends overdue commands up to 3 times.
+- **Giving up.**
+  - A reservation that never gets an answer: the order is rejected and any hold released.
+  - A debit or credit that never gets an answer: the saga is marked **NeedsAttention**. The back office shows a count of these on its dashboard.
+- **Visibility.** The back-office *Fund orders* page shows each order's saga state; click the order number to see every step.
 
 How delivery works:
 - **Outbox.** Events are written to the service's `OutboxMessages` table in the same transaction as the change, and sent after the request.
@@ -57,9 +72,9 @@ How delivery works:
 3. **Customer portal → Cash**: the customer notifies a deposit (ANB transfer reference) or requests a withdrawal to an IBAN (the amount is reserved).
 4. **ANB Cash Deposit job** credits matched deposits; a reference starting `REJECT` simulates an unmatched transfer. **ANB Withdrawals job** pays withdrawals.
 5. **Customer portal → Funds**: buy (cash amount) or sell (units).
-   - A buy is **Awaiting cash** until the Cash service reserves the amount (usually within a second). It then becomes **Pending**, or **Rejected** with the reason.
+   - A buy starts an order saga: it is **Awaiting cash** until the Cash service reserves the amount (usually within a second), then **Pending**, or **Rejected** with the reason.
    - A sell is Pending straight away.
-6. **APX Sync job** pulls new NAVs (simulated ±1%) and executes pending orders, updating units and holdings. The Cash service then settles the cash.
+6. **APX Sync job** pulls new NAVs (simulated ±1%) and executes pending orders, updating units and holdings. The saga then debits (buy) or credits (sell) the cash in the Cash service, compensating if that fails.
 7. **Back office** shows the dashboard, customers, fund orders, cash requests, funds (NAV override) and batch job runs, all for its own tenant only. Its screens combine data from several services.
 
 ## Run locally

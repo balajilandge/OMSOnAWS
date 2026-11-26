@@ -14,7 +14,7 @@ public record PlaceOrderRequest(int FundId, OrderSide Side, [Range(0.01, 100_000
 public record FundOrderDto(
     int Id, string OrderNumber, int CustomerId, string? CustomerName, int FundId, string FundCode, string FundName,
     OrderSide Side, decimal? Amount, decimal? Units, decimal? Nav, FundOrderStatus Status, string? StatusReason,
-    DateTime CreatedAt, DateTime? ExecutedAt);
+    DateTime CreatedAt, DateTime? ExecutedAt, OrderSagaState? Saga);
 
 public record HoldingDto(int FundId, string FundCode, string FundName, decimal Units, decimal Nav, DateOnly NavDate, decimal MarketValue);
 
@@ -23,7 +23,7 @@ public record PortfolioDto(string Currency, decimal HoldingsValue, IEnumerable<H
 
 [ApiController]
 [Route("api/orders")]
-public class OrdersController(OrdersDbContext db, IEventPublisher events) : ControllerBase
+public class OrdersController(OrdersDbContext db, OrderSagaOrchestrator saga) : ControllerBase
 {
     // ---------- Customer ----------
 
@@ -32,7 +32,8 @@ public class OrdersController(OrdersDbContext db, IEventPublisher events) : Cont
     {
         var customerId = User.CustomerId();
         var list = await Orders().Where(o => o.CustomerId == customerId).OrderByDescending(o => o.Id).Take(200).ToListAsync();
-        return list.Select(o => ToDto(o, null));
+        var sagas = await SagaStates(list);
+        return list.Select(o => ToDto(o, null, sagas.GetValueOrDefault(o.Id)));
     }
 
     [HttpGet("me/portfolio"), Authorize(Policies.Customer)]
@@ -43,12 +44,14 @@ public class OrdersController(OrdersDbContext db, IEventPublisher events) : Cont
         var rows = holdings.Select(h => new HoldingDto(h.FundId, h.Fund.Code, h.Fund.Name, h.Units, h.Fund.Nav, h.Fund.NavDate,
             Math.Round(h.Units * h.Fund.Nav, 2))).OrderByDescending(h => h.MarketValue).ToList();
         var recent = await Orders().Where(o => o.CustomerId == customerId).OrderByDescending(o => o.Id).Take(5).ToListAsync();
-        return new PortfolioDto("SAR", rows.Sum(h => h.MarketValue), rows, recent.Select(o => ToDto(o, null)));
+        var sagas = await SagaStates(recent);
+        return new PortfolioDto("SAR", rows.Sum(h => h.MarketValue), rows, recent.Select(o => ToDto(o, null, sagas.GetValueOrDefault(o.Id))));
     }
 
     /// <summary>
-    /// Buy orders wait for the Cash service to reserve the amount (AwaitingCash → Pending, or Rejected). Sell orders
-    /// check available units here. APX sync executes Pending orders at the next NAV.
+    /// Places an order and starts its saga. Buy: the orchestrator asks the Cash service to check the balance and
+    /// reserve the amount (AwaitingCash → Pending, or Rejected). Sell: units are checked here. APX sync executes
+    /// Pending orders at the next NAV; the saga then debits (buy) or credits (sell) the cash.
     /// </summary>
     [HttpPost("me"), Authorize(Policies.Customer)]
     public async Task<FundOrderDto> Place(PlaceOrderRequest req)
@@ -77,20 +80,18 @@ public class OrdersController(OrdersDbContext db, IEventPublisher events) : Cont
             order.Status = FundOrderStatus.Pending;
         }
 
-        // The event needs the generated order id: save order + event in one transaction.
+        // The saga needs the generated order id: order, saga and its first command commit in one transaction.
+        OrderSaga? started = null;
         await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
             await using var tx = await db.Database.BeginTransactionAsync();
             if (order.Id == 0) db.FundOrders.Add(order);
             await db.SaveChangesAsync();
-            if (order.Side == OrderSide.Buy)
-            {
-                events.Publish(new OrderPlaced(order.Id, order.OrderNumber, customer.Id, order.Amount!.Value));
-                await db.SaveChangesAsync();
-            }
+            started = saga.Start(order);
+            await db.SaveChangesAsync();
             await tx.CommitAsync();
         });
-        return ToDto(order, null);
+        return ToDto(order, null, started?.State);
     }
 
     [HttpPost("me/{id:int}/cancel"), Authorize(Policies.Customer)]
@@ -102,9 +103,9 @@ public class OrdersController(OrdersDbContext db, IEventPublisher events) : Cont
         if (order.Status is not (FundOrderStatus.Pending or FundOrderStatus.AwaitingCash))
             throw new BusinessRuleException("Only pending orders can be cancelled.");
         order.Status = FundOrderStatus.Cancelled;
-        if (order.Side == OrderSide.Buy) events.Publish(new OrderCancelled(order.Id, order.OrderNumber, customerId, order.Side));
+        await saga.CancelAsync(order);   // buy: releases the cash hold (compensation)
         await db.SaveChangesAsync();
-        return ToDto(order, null);
+        return ToDto(order, null, await SagaState(order.Id));
     }
 
     // ---------- Back office ----------
@@ -117,7 +118,8 @@ public class OrdersController(OrdersDbContext db, IEventPublisher events) : Cont
         if (!string.IsNullOrWhiteSpace(search))
             q = q.Where(o => o.Customer.FullName.Contains(search) || o.Fund.Code.Contains(search) || o.Fund.Name.Contains(search));
         var list = await q.OrderByDescending(o => o.Id).Take(300).ToListAsync();
-        return list.Select(o => ToDto(o, o.Customer.FullName));
+        var sagas = await SagaStates(list);
+        return list.Select(o => ToDto(o, o.Customer.FullName, sagas.GetValueOrDefault(o.Id)));
     }
 
     private IQueryable<FundOrder> Orders() => db.FundOrders.Include(o => o.Fund);
@@ -126,7 +128,18 @@ public class OrdersController(OrdersDbContext db, IEventPublisher events) : Cont
         await db.Customers.FindAsync(User.CustomerId())
         ?? throw new BusinessRuleException("You can trade once your KYC is approved.");
 
-    internal static FundOrderDto ToDto(FundOrder o, string? customerName) => new(
+    private async Task<OrderSagaState?> SagaState(int orderId) =>
+        await db.OrderSagas.Where(s => s.OrderId == orderId).Select(s => (OrderSagaState?)s.State).FirstOrDefaultAsync();
+
+    internal static async Task<Dictionary<int, OrderSagaState?>> SagaStates(OrdersDbContext db, IEnumerable<FundOrder> orders)
+    {
+        var ids = orders.Select(o => o.Id).ToList();
+        return await db.OrderSagas.Where(s => ids.Contains(s.OrderId)).ToDictionaryAsync(s => s.OrderId, s => (OrderSagaState?)s.State);
+    }
+
+    private Task<Dictionary<int, OrderSagaState?>> SagaStates(IEnumerable<FundOrder> orders) => SagaStates(db, orders);
+
+    internal static FundOrderDto ToDto(FundOrder o, string? customerName, OrderSagaState? saga) => new(
         o.Id, o.OrderNumber, o.CustomerId, customerName, o.FundId, o.Fund.Code, o.Fund.Name, o.Side, o.Amount, o.Units, o.Nav,
-        o.Status, o.StatusReason, o.CreatedAt, o.ExecutedAt);
+        o.Status, o.StatusReason, o.CreatedAt, o.ExecutedAt, saga);
 }

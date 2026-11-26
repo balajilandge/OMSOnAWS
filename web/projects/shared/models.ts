@@ -5,8 +5,31 @@ export type CashRequestType = 'Deposit' | 'Withdrawal';
 export type CashRequestStatus = 'Pending' | 'Completed' | 'Rejected';
 export type CashTransactionType = 'Deposit' | 'Withdrawal' | 'OrderBuy' | 'OrderSell';
 export type OrderSide = 'Buy' | 'Sell';
-/** Buy orders wait in AwaitingCash until the Cash service reserves the amount (then Pending) or declines it (Rejected). */
-export type FundOrderStatus = 'AwaitingCash' | 'Pending' | 'Executed' | 'Cancelled' | 'Rejected';
+/**
+ * Buy orders wait in AwaitingCash until the Cash service reserves the amount (then Pending) or declines it (Rejected).
+ * Failed = executed, but the cash settlement failed and the order saga undid the execution.
+ */
+export type FundOrderStatus = 'AwaitingCash' | 'Pending' | 'Executed' | 'Cancelled' | 'Rejected' | 'Failed';
+
+/** Order saga state (Orders orchestrates the cash steps with the Cash service). */
+export type OrderSagaState =
+  | 'ReservingCash' | 'AwaitingExecution' | 'CapturingCash' | 'CreditingCash' | 'ReleasingCash'
+  | 'Completed' | 'Rejected' | 'Cancelled' | 'Compensated' | 'NeedsAttention';
+
+export interface OrderSaga {
+  id: string;
+  orderId: number;
+  orderNumber: string;
+  side: OrderSide;
+  amount: number | null;
+  state: OrderSagaState;
+  attempts: number;
+  deadlineAt: string | null;
+  lastError: string | null;
+  createdAt: string;
+  completedAt: string | null;
+  steps: { at: string; step: string; detail: string | null }[];
+}
 export type JobRunStatus = 'Running' | 'Succeeded' | 'Failed';
 
 export interface User {
@@ -142,6 +165,7 @@ export interface FundOrder {
   statusReason: string | null;
   createdAt: string;
   executedAt: string | null;
+  saga: OrderSagaState | null;
 }
 
 export interface PlaceOrder {
@@ -185,6 +209,7 @@ export interface BackOfficeDashboard {
   customers: number;
   kycPending: number;
   ordersPending: number;
+  sagasNeedingAttention: number;
   depositsPending: number;
   withdrawalsPending: number;
   cashHeld: number;

@@ -67,6 +67,8 @@ public class OrdersDbContext(DbContextOptions<OrdersDbContext> options, ITenantC
     public DbSet<FundOrder> FundOrders => Set<FundOrder>();
     public DbSet<Holding> Holdings => Set<Holding>();
     public DbSet<JobRun> JobRuns => Set<JobRun>();
+    public DbSet<OrderSaga> OrderSagas => Set<OrderSaga>();
+    public DbSet<OrderSagaStep> OrderSagaSteps => Set<OrderSagaStep>();
 
     protected override void ConfigureModel(ModelBuilder b)
     {
@@ -104,6 +106,22 @@ public class OrdersDbContext(DbContextOptions<OrdersDbContext> options, ITenantC
             e.Property(x => x.JobName).HasMaxLength(50);
             e.Property(x => x.Message).HasMaxLength(2000);
             e.HasIndex(x => new { x.TenantId, x.StartedAt });
+        });
+        b.Entity<OrderSaga>(e =>
+        {
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.HasIndex(x => new { x.TenantId, x.OrderId }).IsUnique();
+            e.HasIndex(x => new { x.TenantId, x.DeadlineAt });
+            e.HasIndex(x => new { x.TenantId, x.State });
+            e.Property(x => x.OrderNumber).HasMaxLength(20);
+            e.Property(x => x.LastError).HasMaxLength(500);
+            e.Ignore(x => x.IsFinished);
+            e.HasMany(x => x.Steps).WithOne().HasForeignKey(x => x.SagaId);
+        });
+        b.Entity<OrderSagaStep>(e =>
+        {
+            e.Property(x => x.Step).HasMaxLength(50);
+            e.Property(x => x.Detail).HasMaxLength(500);
         });
     }
 }

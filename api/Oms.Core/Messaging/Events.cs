@@ -13,20 +13,42 @@ public sealed record CustomerRegistered(int CustomerId, string FullName, string 
 /// <summary>KYC → Auth, Cash, Orders: a KYC decision. Approved opens the cash account and allows trading.</summary>
 public sealed record KycStatusChanged(int CustomerId, string FullName, string Email, KycStatus Status) : IntegrationEvent;
 
-/// <summary>Orders → Cash: a buy order needs its cash reserved.</summary>
-public sealed record OrderPlaced(int OrderId, string OrderNumber, int CustomerId, decimal Amount) : IntegrationEvent;
+// ---- Order saga (orchestrated by the Orders service). Commands: Orders → Cash. Replies: Cash → Orders. ----
+// Every message carries the saga id and order id. Cash handles each command idempotently per order, so the
+// orchestrator can safely re-send a command after a timeout.
 
-/// <summary>Orders → Cash: release any reservation for this order.</summary>
-public sealed record OrderCancelled(int OrderId, string OrderNumber, int CustomerId, OrderSide Side) : IntegrationEvent;
+/// <summary>Command: check the available balance and hold the buy amount.</summary>
+public sealed record ReserveCash(Guid SagaId, int OrderId, string OrderNumber, int CustomerId, decimal Amount) : IntegrationEvent;
 
-/// <summary>Orders (APX sync job) → Cash: settle the order. Buy debits the reserved cash; sell credits the proceeds.</summary>
-public sealed record OrderExecuted(int OrderId, string OrderNumber, int CustomerId, OrderSide Side, decimal Amount) : IntegrationEvent;
+/// <summary>Command: debit the held amount (the buy order was executed).</summary>
+public sealed record CaptureCash(Guid SagaId, int OrderId, string OrderNumber, int CustomerId, decimal Amount) : IntegrationEvent;
 
-/// <summary>Cash → Orders: the buy order's cash is reserved; it can now be executed.</summary>
-public sealed record CashReserved(int OrderId) : IntegrationEvent;
+/// <summary>Command (compensation): release the hold (order cancelled, or the saga is unwinding).</summary>
+public sealed record ReleaseCash(Guid SagaId, int OrderId, string OrderNumber, int CustomerId) : IntegrationEvent;
 
-/// <summary>Cash → Orders: the buy order cannot be funded.</summary>
-public sealed record CashReservationFailed(int OrderId, string Reason) : IntegrationEvent;
+/// <summary>Command: credit the proceeds of an executed sell order.</summary>
+public sealed record CreditCash(Guid SagaId, int OrderId, string OrderNumber, int CustomerId, decimal Amount) : IntegrationEvent;
+
+/// <summary>Reply: amount held; the buy order can be executed.</summary>
+public sealed record CashReserved(Guid SagaId, int OrderId, decimal Available) : IntegrationEvent;
+
+/// <summary>Reply: the buy order cannot be funded (insufficient balance, no account, cancelled).</summary>
+public sealed record CashReservationFailed(Guid SagaId, int OrderId, string Reason) : IntegrationEvent;
+
+/// <summary>Reply: the held amount was debited.</summary>
+public sealed record CashCaptured(Guid SagaId, int OrderId, decimal BalanceAfter) : IntegrationEvent;
+
+/// <summary>Reply: the debit failed (no active hold); the orchestrator compensates.</summary>
+public sealed record CashCaptureFailed(Guid SagaId, int OrderId, string Reason) : IntegrationEvent;
+
+/// <summary>Reply: the hold is released (or there was none).</summary>
+public sealed record CashReleased(Guid SagaId, int OrderId) : IntegrationEvent;
+
+/// <summary>Reply: sell proceeds credited.</summary>
+public sealed record CashCredited(Guid SagaId, int OrderId, decimal BalanceAfter) : IntegrationEvent;
+
+/// <summary>Reply: the credit failed; the orchestrator compensates.</summary>
+public sealed record CashCreditFailed(Guid SagaId, int OrderId, string Reason) : IntegrationEvent;
 
 /// <summary>Which services consume which event (one SQS queue per service).</summary>
 public static class EventRoutes
@@ -35,17 +57,25 @@ public static class EventRoutes
     {
         [nameof(CustomerRegistered)] = ["kyc"],
         [nameof(KycStatusChanged)] = ["auth", "cash", "orders"],
-        [nameof(OrderPlaced)] = ["cash"],
-        [nameof(OrderCancelled)] = ["cash"],
-        [nameof(OrderExecuted)] = ["cash"],
+        [nameof(ReserveCash)] = ["cash"],
+        [nameof(CaptureCash)] = ["cash"],
+        [nameof(ReleaseCash)] = ["cash"],
+        [nameof(CreditCash)] = ["cash"],
         [nameof(CashReserved)] = ["orders"],
         [nameof(CashReservationFailed)] = ["orders"],
+        [nameof(CashCaptured)] = ["orders"],
+        [nameof(CashCaptureFailed)] = ["orders"],
+        [nameof(CashReleased)] = ["orders"],
+        [nameof(CashCredited)] = ["orders"],
+        [nameof(CashCreditFailed)] = ["orders"],
     };
 
     public static readonly IReadOnlyDictionary<string, Type> Types = new[]
     {
-        typeof(CustomerRegistered), typeof(KycStatusChanged), typeof(OrderPlaced), typeof(OrderCancelled),
-        typeof(OrderExecuted), typeof(CashReserved), typeof(CashReservationFailed),
+        typeof(CustomerRegistered), typeof(KycStatusChanged),
+        typeof(ReserveCash), typeof(CaptureCash), typeof(ReleaseCash), typeof(CreditCash),
+        typeof(CashReserved), typeof(CashReservationFailed), typeof(CashCaptured), typeof(CashCaptureFailed),
+        typeof(CashReleased), typeof(CashCredited), typeof(CashCreditFailed),
     }.ToDictionary(t => t.Name);
 
     public static readonly string[] Services = ["auth", "kyc", "cash", "orders"];

@@ -7,9 +7,11 @@ var builder = WebApplication.CreateBuilder(args);
 builder.AddOmsServiceDefaults<CashDbContext>("cash");
 builder.Services
     .AddEventHandler<KycStatusChanged, KycStatusChangedHandler>()
-    .AddEventHandler<OrderPlaced, OrderPlacedHandler>()
-    .AddEventHandler<OrderCancelled, OrderCancelledHandler>()
-    .AddEventHandler<OrderExecuted, OrderExecutedHandler>();
+    // Order saga participant (orchestrated by the Orders service)
+    .AddEventHandler<ReserveCash, ReserveCashHandler>()
+    .AddEventHandler<CaptureCash, CaptureCashHandler>()
+    .AddEventHandler<ReleaseCash, ReleaseCashHandler>()
+    .AddEventHandler<CreditCash, CreditCashHandler>();
 
 var app = builder.Build();
 app.UseOmsServiceDefaults<CashDbContext>("cash");

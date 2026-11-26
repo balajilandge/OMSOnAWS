@@ -247,6 +247,11 @@ public static class ServiceDefaultsExtensions
                 var failures = new List<SQSBatchResponse.BatchItemFailure>();
                 if (evt.Records is not { Count: > 0 })
                 {
+                    foreach (var task in services.GetServices<IPeriodicTask>())
+                    {
+                        try { await task.RunAsync(CancellationToken.None); }
+                        catch (Exception ex) { log.LogError(ex, "Periodic task {Task} failed", task.GetType().Name); }
+                    }
                     await using var scope = services.CreateAsyncScope();
                     var sent = await scope.ServiceProvider.GetRequiredService<OutboxDispatcher<TContext>>().DispatchAsync(500);
                     log.LogInformation("Outbox sweep sent {Count} event(s)", sent);

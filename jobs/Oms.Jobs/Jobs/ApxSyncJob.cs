@@ -1,17 +1,16 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Oms.Core.Domain;
-using Oms.Core.Messaging;
 using Oms.Core.Orders;
 
 namespace Oms.Jobs;
 
 /// <summary>
 /// APX sync job (Orders database). In production it would pull official NAVs from Advent APX and post executed trades
-/// back. Here it moves each fund's NAV by up to ±1% (the "APX price feed"), executes all Pending orders at that NAV and
-/// raises OrderExecuted for each, so the Cash service settles the cash.
+/// back. Here it moves each fund's NAV by up to ±1% (the "APX price feed") and executes all Pending orders at that NAV.
+/// For each execution the order saga sends the cash step to the Cash service: CaptureCash (buy) or CreditCash (sell).
 /// </summary>
-public class ApxSyncJob(OrdersDbContext db, IEventPublisher events, ILogger<ApxSyncJob> logger) : IBatchJob
+public class ApxSyncJob(OrdersDbContext db, OrderSagaOrchestrator saga, ILogger<ApxSyncJob> logger) : IBatchJob
 {
     public const string Name = "apx-sync";
 
@@ -44,8 +43,8 @@ public class ApxSyncJob(OrdersDbContext db, IEventPublisher events, ILogger<ApxS
             try
             {
                 var amount = Trading.Execute(o, holding, DateTime.UtcNow);
-                events.Publish(new OrderExecuted(o.Id, o.OrderNumber, o.CustomerId, o.Side, amount));
-                await db.SaveChangesAsync(ct);   // order, holding and the event together
+                await saga.OnExecutedAsync(o, amount, ct);
+                await db.SaveChangesAsync(ct);   // order, holding, saga step and the cash command together
                 executed++;
                 logger.LogInformation("Executed {Order}: {Side} {Units} units of {Fund} @ {Nav}", o.OrderNumber, o.Side, o.Units, o.Fund.Code, o.Nav);
             }

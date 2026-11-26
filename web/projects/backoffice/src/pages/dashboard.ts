@@ -14,6 +14,7 @@ import { ApiService, BackOfficeDashboard, Badge, errorMessage } from '@oms/share
         <a class="tile" routerLink="/customers"><span class="label">Customers</span><span class="value">{{ d.customers }}</span></a>
         <a class="tile" routerLink="/kyc" [class.warn]="d.kycPending > 0"><span class="label">KYC to review</span><span class="value">{{ d.kycPending }}</span></a>
         <a class="tile" routerLink="/orders" [class.warn]="d.ordersPending > 0"><span class="label">Orders pending</span><span class="value">{{ d.ordersPending }}</span></a>
+        <a class="tile" routerLink="/orders" [class.warn]="d.sagasNeedingAttention > 0"><span class="label">Settlements needing attention</span><span class="value">{{ d.sagasNeedingAttention }}</span></a>
         <a class="tile" routerLink="/cash"><span class="label">Deposits pending</span><span class="value">{{ d.depositsPending }}</span></a>
         <a class="tile" routerLink="/cash"><span class="label">Withdrawals pending</span><span class="value">{{ d.withdrawalsPending }}</span></a>
         <div class="tile"><span class="label">Client cash (SAR)</span><span class="value">{{ d.cashHeld | number: '1.0-0' }}</span></div>

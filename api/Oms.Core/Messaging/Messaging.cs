@@ -26,6 +26,12 @@ public interface IEventHandler<in TEvent> where TEvent : IntegrationEvent
     Task HandleAsync(TEvent e, CancellationToken ct);
 }
 
+/// <summary>Work the service runs on the outbox-sweep cadence (e.g. saga timeouts): every 5 s locally, every 5 min on AWS.</summary>
+public interface IPeriodicTask
+{
+    Task RunAsync(CancellationToken ct);
+}
+
 public interface IEventTransport
 {
     Task SendAsync(string service, IReadOnlyList<EventEnvelope> batch, CancellationToken ct);
@@ -158,6 +164,7 @@ public sealed class OutboxSweeper<TContext>(IServiceProvider services, ILogger<O
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+                foreach (var task in services.GetServices<IPeriodicTask>()) await task.RunAsync(stoppingToken);
                 await using var scope = services.CreateAsyncScope();
                 await scope.ServiceProvider.GetRequiredService<OutboxDispatcher<TContext>>().DispatchAsync(ct: stoppingToken);
             }

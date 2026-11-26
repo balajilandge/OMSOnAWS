@@ -33,7 +33,8 @@ if (jobType == typeof(ApxSyncJob))
 {
     var cs = OmsDatabase.ConnectionString(config, "Orders");
     builder.Services.AddDbContext<OrdersDbContext>(o => o.UseSqlServer(cs, sql => sql.EnableRetryOnFailure(3)));
-    builder.Services.AddOmsMessaging<OrdersDbContext>(config);   // OrderExecuted → Cash service
+    builder.Services.AddOmsMessaging<OrdersDbContext>(config);   // saga commands → Cash service
+    builder.Services.AddScoped<OrderSagaOrchestrator>();
 }
 else
 {
