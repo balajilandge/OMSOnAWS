@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Oms.Core.Cash;
 using Oms.Core.Data;
 using Oms.Core.Messaging;
+using Oms.Core.Observability;
 using Oms.Core.Orders;
 using Oms.Jobs;
 
@@ -27,6 +28,7 @@ var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings {
 var config = builder.Configuration;
 builder.Services.AddOmsTenancy();
 builder.Services.AddTransient(jobType);
+builder.Services.AddOmsTracing(config, $"omsonaws-job-{jobName}");   // X-Ray: one trace per job run per tenant
 
 // Each job only touches the database of the service that owns its data.
 if (jobType == typeof(ApxSyncJob))
@@ -43,7 +45,10 @@ else
 }
 
 using var host = builder.Build();
+OmsTracing.Start(host.Services);
 var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Oms.Jobs");
-return jobType == typeof(ApxSyncJob)
+var exitCode = jobType == typeof(ApxSyncJob)
     ? await JobRunner.RunAsync<OrdersDbContext>(jobName, jobType, host.Services, logger)
     : await JobRunner.RunAsync<CashDbContext>(jobName, jobType, host.Services, logger);
+OmsTracing.Flush(host.Services);
+return exitCode;

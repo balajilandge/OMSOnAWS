@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using Oms.Core.Data;
 using Oms.Core.Domain;
 using Oms.Core.Messaging;
+using Oms.Core.Observability;
 using Oms.Core.Tenancy;
 
 namespace Oms.Jobs;
@@ -26,6 +27,9 @@ public static class JobRunner
         var failed = 0;
         foreach (var tenant in Tenants.All)
         {
+            using var span = OmsTracing.Source.StartActivity($"job {name}", System.Diagnostics.ActivityKind.Server);
+            span?.SetTag("oms.tenant", tenant.Code);
+            span?.SetTag("oms.job", name);
             await using var scope = services.CreateAsyncScope();
             var sp = scope.ServiceProvider;
             sp.GetRequiredService<TenantContext>().Set(tenant.Code);
@@ -47,6 +51,7 @@ public static class JobRunner
             catch (Exception ex)
             {
                 failed++;
+                span?.SetStatus(System.Diagnostics.ActivityStatusCode.Error, ex.Message);
                 logger.LogError(ex, "Job {Job} failed for {Tenant}", name, tenant.Code);
                 db.ChangeTracker.Clear();
                 db.Attach(run);

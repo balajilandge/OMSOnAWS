@@ -47,6 +47,7 @@ public abstract class OmsDbContextBase(DbContextOptions options, ITenantContext?
             e.Property(x => x.Tenant).HasMaxLength(8);
             e.Property(x => x.Payload).HasColumnType("nvarchar(max)");
             e.Property(x => x.LastError).HasMaxLength(1000);
+            e.Property(x => x.TraceParent).HasMaxLength(64);
         });
         b.Entity<ProcessedMessage>(e =>
         {

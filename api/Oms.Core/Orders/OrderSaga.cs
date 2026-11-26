@@ -285,7 +285,14 @@ public class OrderSagaOrchestrator(OrdersDbContext db, IEventPublisher events, I
         pendingOutcomes.Clear();
     }
 
-    private void Step(OrderSaga saga, string step, string? detail) =>
+    private void Step(OrderSaga saga, string step, string? detail)
+    {
+        System.Diagnostics.Activity.Current?.SetTag("oms.order", saga.OrderNumber);
+        System.Diagnostics.Activity.Current?.AddEvent(new System.Diagnostics.ActivityEvent($"saga {step}"));
+        AddStep(saga, step, detail);
+    }
+
+    private void AddStep(OrderSaga saga, string step, string? detail) =>
         saga.Steps.Add(new OrderSagaStep { TenantId = saga.TenantId, SagaId = saga.Id, Step = step, Detail = detail?.Length > 500 ? detail[..500] : detail });
 
     /// <summary>The saga if it is in <paramref name="state"/>; otherwise a late or duplicate reply, which is logged and ignored.</summary>

@@ -120,7 +120,7 @@
   <text x="1360" y="289" class="xs" text-anchor="middle">ANY /api/{service}/{proxy+} · Swagger /api/{service}/swagger</text>
 
   <rect x="955" y="314" width="810" height="342" rx="12" fill="none" stroke="#94a3b8" stroke-dasharray="7 5"/>
-  <text x="972" y="648" class="xs">Default VPC · security groups · no NAT gateway</text>
+  <text x="972" y="648" class="xs">Default VPC · security groups · no NAT gateway (SQS + X-Ray interface endpoints)</text>
 
   <g>
     <rect x="972" y="328" width="185" height="64" rx="9" fill="#fff4e5" stroke="#c2410c"/>
@@ -184,10 +184,10 @@
   <text x="1250" y="733" class="xs">JWT signing key</text>
   <text x="1250" y="750" class="xs">admin per tenant · SMS gateway</text>
   <rect x="1504" y="672" width="255" height="96" rx="9" fill="#fce7f3" stroke="#be185d"/>
-  <text x="1522" y="696" class="t2">CloudWatch Logs</text>
-  <text x="1522" y="716" class="xs">10 Lambdas + ECS tasks · 14 days</text>
-  <text x="1522" y="733" class="xs">DLQ URLs in stack outputs</text>
-  <text x="1522" y="750" class="xs">IAM: CloudFormation exec role</text>
+  <text x="1522" y="696" class="t2">CloudWatch Logs · X-Ray</text>
+  <text x="1522" y="716" class="xs">logs: 10 Lambdas + ECS · 14 days</text>
+  <text x="1522" y="733" class="xs">X-Ray traces (OpenTelemetry), all</text>
+  <text x="1522" y="750" class="xs">services · group per tenant</text>
 
 
   <rect x="960" y="786" width="560" height="96" rx="10" fill="#ecfdf5" stroke="#047857"/>

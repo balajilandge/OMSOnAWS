@@ -100,8 +100,11 @@ public static class EventRoutes
     public static readonly string[] Services = ["auth", "kyc", "cash", "orders", "notify"];
 }
 
-/// <summary>What goes on the wire: the event JSON plus its id (for de-duplication), type and tenant.</summary>
-public sealed record EventEnvelope(Guid Id, string Type, string Tenant, DateTime OccurredAt, string Payload);
+/// <summary>
+/// What goes on the wire: the event JSON plus its id (for de-duplication), type, tenant and the W3C traceparent of the
+/// span that sent it (so the consumer continues the same X-Ray trace).
+/// </summary>
+public sealed record EventEnvelope(Guid Id, string Type, string Tenant, DateTime OccurredAt, string Payload, string? Trace = null);
 
 /// <summary>An event saved in the same transaction as the change that raised it, sent afterwards (transactional outbox).</summary>
 public class OutboxMessage
@@ -115,6 +118,8 @@ public class OutboxMessage
     public DateTime? SentAt { get; set; }
     public int Attempts { get; set; }
     public string? LastError { get; set; }
+    /// <summary>Trace of the change that raised the event (W3C traceparent).</summary>
+    public string? TraceParent { get; set; }
 }
 
 /// <summary>An event this service already handled (inbox), so redelivered messages are ignored.</summary>

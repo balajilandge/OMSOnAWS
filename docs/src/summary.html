@@ -84,6 +84,7 @@
   <tr><td><b>Orders uses Cash through a saga</b> (balance check and debit)</td><td>Fund Orders orchestrates every cash step as commands to the Cash service (reserve, debit, credit, release), with replies, compensation, timeouts and a per-order step log.</td></tr>
   <tr><td><b>Sign-in MFA by SMS</b></td><td>Customers and back-office users enter a 6-digit code sent to their verified mobile number. Mobile numbers are verified at registration.</td></tr>
   <tr><td><b>Order confirmation SMS</b> (gateway as placeholder)</td><td>Each order sends an SMS when its saga finishes: confirmed, rejected or failed. The SMS gateway call is a placeholder (<i>simulated</i>) behind an interface, ready for a real provider.</td></tr>
+  <tr><td><b>Tracing with AWS X-Ray</b> (all microservices)</td><td>OpenTelemetry instrumentation in every service, event consumer and batch job, exported to X-Ray. A request is followed across services, SQS, SQL Server and DynamoDB, and can be filtered by tenant.</td></tr>
   <tr><td><b>SaaS multi-tenancy</b> (ALC and ARC)</td><td>A tenant id on every row, with automatic filters. The tenant comes from the portal URL and is confirmed by the login token. Each tenant has its own branding, admin and funds.</td></tr>
   <tr><td>Rollback plan</td><td>Immutable releases, automatic rollback on a failed smoke test, manual redeploy of any earlier release, and a database snapshot before every migration</td></tr>
 </table>
@@ -106,6 +107,7 @@
   <tr><td>ECS Fargate + EventBridge Scheduler</td><td>Batch jobs (deposits and withdrawals every 30 min, APX sync hourly), the DB-deploy task, and an outbox sweep for each service every 5 minutes.</td></tr>
   <tr><td>Secrets Manager (9)</td><td>DB master login, 4 service-login passwords, the JWT signing key, and a back-office admin for each tenant. Read at runtime; never stored in GitHub.</td></tr>
   <tr><td>S3 artifacts + ECR</td><td>Every release under <code>releases/&lt;id&gt;/</code> for 180 days (the template is staged there too); immutable image tags, last 30 kept.</td></tr>
+  <tr><td>AWS X-Ray</td><td>Traces from all services (Lambda active tracing on all 10 functions), sent through an X-Ray VPC endpoint. A 100% sampling rule covers this internal environment, and the groups <code>omsonaws-alc</code> and <code>omsonaws-arc</code> filter traces by tenant.</td></tr>
   <tr><td>CloudWatch Logs · IAM</td><td>Logs for the 8 Lambdas and the ECS tasks (14 days). The GitHub OIDC deploy role and the CloudFormation execution role.</td></tr>
 </table>
 
@@ -174,6 +176,15 @@
     A message that fails is retried by SQS and goes to the dead-letter queue after 5 attempts.</td></tr>
   <tr><td>Test mode</td><td>With the simulated gateway, the stack parameter <code>SmsTestMode</code> returns codes in the API response and shows them in the back-office SMS log, so testers can sign in. It must be <b>off</b> wherever real SMS are sent.</td></tr>
 </table>
+
+<h3>Tracing (AWS X-Ray)</h3>
+<p>The services use <b>OpenTelemetry</b>, because AWS moved the X-Ray SDKs to maintenance mode in February 2026, with end of support in February 2027. The traces go to X-Ray.</p>
+<ul>
+  <li><b>What is traced:</b> incoming requests, SQL queries, SQS and DynamoDB calls, HTTP calls, each event published and consumed, and each batch job run.</li>
+  <li><b>One trace across services:</b> the outbox keeps the trace of the change that raised each event, so a buy order shows as one trace: Orders request → ReserveCash → Cash → CashReserved → Orders → OrderOutcome → Notifications.</li>
+  <li><b>Annotations</b> (tenant, role, event type, order number, job) make traces searchable, and each tenant has an X-Ray group.</li>
+  <li><b>Exporter:</b> a small exporter converts the spans to X-Ray segments, so no daemon or collector is needed. Moving to OTLP/ADOT later is a one-line change.</li>
+</ul>
 
 <h2>5. Application</h2>
 <h3>Business flow (per tenant)</h3>
@@ -269,6 +280,7 @@
       <li>codes and numbers are masked in the SMS log, and each tenant sees only its own SMS</li>
       <li>in the browser, the back office shows the code step and the SMS log</li>
     </ul></td></tr>
+  <tr><td>Local, tracing</td><td>With the exporter in log mode, both test suites passed with tracing on. One buy order (FO000042) produced a single trace: the Orders request and SQL, publish ReserveCash, Cash "process ReserveCash" and SQL, publish CashReserved, then Orders "process CashReserved". The segments carried the tenant, role, order and event type.</td></tr>
   <tr><td>Local, isolation</td><td>Each tenant sees only its own funds, customers, orders and job runs. A token or password from one tenant is refused on the other. Each SQL login reaches only its own database.</td></tr>
   <tr><td>Local, UI</td><td>The ARC back office shows ARC branding; its dashboard, customers and batch-job pages combine data from several services.</td></tr>
   <tr><td>AWS, live</td><td>All 6 portals serve their own tenant's configuration. Each tenant gets only its own funds, even when the browser sends the other tenant's header. Separate sign-ins work per tenant, and a cross-tenant token gets 403. The event round trip from KYC through SQS to Auth took 0.5–1.1 s.</td></tr>

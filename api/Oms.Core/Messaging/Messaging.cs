@@ -8,7 +8,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using System.Diagnostics;
 using Oms.Core.Data;
+using Oms.Core.Observability;
 using Oms.Core.Tenancy;
 
 namespace Oms.Core.Messaging;
@@ -62,6 +64,7 @@ internal sealed class OutboxEventPublisher<TContext>(TContext db, ITenantContext
             Tenant = tenant.Tenant ?? throw new InvalidOperationException($"No tenant set for event {e.GetType().Name}."),
             Payload = JsonSerializer.Serialize(e, e.GetType(), EventJson.Options),
             OccurredAt = DateTime.UtcNow,
+            TraceParent = OmsTracing.CurrentTraceParent(),
         });
         HasPending = true;
     }
@@ -79,16 +82,27 @@ public sealed class OutboxDispatcher<TContext>(TContext db, IEventTransport tran
         var sent = 0;
         foreach (var group in batch.GroupBy(m => m.Type))
         {
-            var envelopes = group.Select(m => new EventEnvelope(m.MessageId, m.Type, m.Tenant, m.OccurredAt, m.Payload)).ToList();
+            // One producer span per message, in the trace of the change that raised it; the envelope carries it on.
+            var spans = group.Select(m =>
+            {
+                var span = OmsTracing.StartLinked($"publish {m.Type}", ActivityKind.Producer, m.TraceParent);
+                span?.SetTag("oms.event_type", m.Type);
+                span?.SetTag("oms.tenant", m.Tenant);
+                return span;
+            }).ToList();
+            var envelopes = group.Zip(spans, (m, span) => new EventEnvelope(m.MessageId, m.Type, m.Tenant, m.OccurredAt, m.Payload,
+                span is null ? m.TraceParent : $"00-{span.TraceId.ToHexString()}-{span.SpanId.ToHexString()}-01")).ToList();
             try
             {
                 foreach (var service in EventRoutes.Subscribers.GetValueOrDefault(group.Key) ?? [])
                     await transport.SendAsync(service, envelopes, ct);
+                foreach (var span in spans) span?.Dispose();
                 foreach (var m in group) m.SentAt = DateTime.UtcNow;
                 sent += envelopes.Count;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                foreach (var span in spans) { span?.SetStatus(ActivityStatusCode.Error, ex.Message); span?.Dispose(); }
                 foreach (var m in group)
                 {
                     m.Attempts++;
@@ -108,6 +122,7 @@ public sealed class EventConsumer<TContext>(IServiceProvider services, ILogger<E
 {
     public async Task ProcessAsync(EventEnvelope env, CancellationToken ct)
     {
+        using var span = EventHandlerInvoker.StartConsumerSpan(env);
         await using var scope = services.CreateAsyncScope();
         var sp = scope.ServiceProvider;
         sp.GetRequiredService<TenantContext>().Set(env.Tenant);
@@ -134,6 +149,16 @@ public sealed class EventConsumer<TContext>(IServiceProvider services, ILogger<E
 /// <summary>Finds this service's handler for an envelope and runs it. Returns false when the service doesn't handle the type.</summary>
 public static class EventHandlerInvoker
 {
+    /// <summary>Consumer span "process {Type}", continuing the sender's trace (an X-Ray segment of this service).</summary>
+    public static Activity? StartConsumerSpan(EventEnvelope env)
+    {
+        var span = OmsTracing.StartLinked($"process {env.Type}", ActivityKind.Consumer, env.Trace);
+        span?.SetTag("oms.event_type", env.Type);
+        span?.SetTag("oms.tenant", env.Tenant);
+        span?.SetTag("messaging.message.id", env.Id.ToString());
+        return span;
+    }
+
     public static async Task<bool> InvokeAsync(IServiceProvider sp, EventEnvelope env, ILogger log, CancellationToken ct)
     {
         if (!EventRoutes.Types.TryGetValue(env.Type, out var type)) { log.LogWarning("Unknown event type {Type}", env.Type); return false; }
@@ -141,7 +166,15 @@ public static class EventHandlerInvoker
         var handler = sp.GetService(handlerType);
         if (handler is null) { log.LogWarning("No handler for {Type} in this service", env.Type); return false; }
         var evt = JsonSerializer.Deserialize(env.Payload, type, EventJson.Options)!;
-        await (Task)handlerType.GetMethod(nameof(IEventHandler<IntegrationEvent>.HandleAsync))!.Invoke(handler, [evt, ct])!;
+        try
+        {
+            await (Task)handlerType.GetMethod(nameof(IEventHandler<IntegrationEvent>.HandleAsync))!.Invoke(handler, [evt, ct])!;
+        }
+        catch (Exception ex)
+        {
+            Activity.Current?.SetStatus(ActivityStatusCode.Error, ex.Message);
+            throw;
+        }
         return true;
     }
 }

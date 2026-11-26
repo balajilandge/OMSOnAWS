@@ -36,6 +36,7 @@ public sealed class NotifyEventProcessor(IServiceProvider services, ILogger<Noti
 {
     public async Task ProcessAsync(EventEnvelope env, CancellationToken ct)
     {
+        using var span = EventHandlerInvoker.StartConsumerSpan(env);
         await using var scope = services.CreateAsyncScope();
         var sp = scope.ServiceProvider;
         sp.GetRequiredService<TenantContext>().Set(env.Tenant);

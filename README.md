@@ -79,6 +79,27 @@ The Fund Orders service checks balances and moves cash only through the Cash ser
 - **Gateway placeholder.** `ISmsGateway` currently uses `SimulatedSmsGateway`, which records each message instead of sending it. `HttpSmsGateway` is the placeholder for the real provider, with the integration steps as TODOs. To switch: implement it, fill in the `omsonaws/sms-gateway` secret, and set `Sms__Provider=Http`.
 - **Test mode (internal environment only).** The stack parameter `SmsTestMode=true` returns the code in the sign-in response and shows it in the back-office **SMS log**, so testers can sign in while SMS is simulated. **Set it to `false` wherever real SMS are sent.**
 
+### Tracing (AWS X-Ray)
+
+Every microservice, event consumer and batch job is traced with **OpenTelemetry**, and the traces are sent to **AWS X-Ray**. AWS put the X-Ray SDKs in maintenance mode in February 2026 (end of support February 2027) and recommends OpenTelemetry for new instrumentation.
+
+- **What is traced:**
+  - incoming requests (ASP.NET Core)
+  - SQL Server queries (EF Core)
+  - SQS and DynamoDB calls (AWS SDK)
+  - outgoing HTTP calls
+  - each event published (`publish {Type}`) and consumed (`process {Type}`)
+  - each batch job run, per tenant
+- **One trace across services.** The outbox stores the trace of the change that raised an event, and the message carries it into the consumer. A buy order is therefore one trace: Orders request → `ReserveCash` → Cash → `CashReserved` → Orders → `OrderOutcome` → Notifications.
+- **Searchable annotations:** `tenant`, `role`, `event_type`, `order`, `job`. The X-Ray groups `omsonaws-alc` and `omsonaws-arc` filter on `annotation.tenant`.
+- **How traces get to X-Ray:** `XRaySegmentExporter` (`api/Oms.Core/Observability`) converts the spans to X-Ray segments and sends them with `PutTraceSegments`, so no daemon or collector is needed. Lambdas send their spans at the end of each invocation. Only this exporter is X-Ray-specific; switching to OTLP/ADOT later is a one-line change.
+- **AWS setup:**
+  - Lambda active tracing is on for all 10 functions.
+  - An X-Ray VPC endpoint serves the Lambdas in the VPC.
+  - A 100% sampling rule (`omsonaws-all`) covers this internal environment.
+  - API Gateway HTTP APIs have no X-Ray support, so traces start at the Lambdas.
+- **Locally:** tracing is off. Set `Tracing:Enabled=true` (with `Exporter=Log`) to see the segment JSON in each service's log.
+
 How delivery works:
 - **Outbox.** Events are written to the service's `OutboxMessages` table in the same transaction as the change, and sent after the request.
 - **Retries.** An `outbox-sweep` schedule re-sends anything that couldn't be sent straight away.
@@ -181,6 +202,7 @@ They are scheduled by EventBridge Scheduler: deposits and withdrawals every 30 m
 - **Unsent events.** Rows that could not be sent stay in each database's `OutboxMessages` table with `SentAt` empty, and the sweeper retries them.
 
 ### Cost (sample traffic)
+- **X-Ray:** the free tier covers 100,000 traces a month. The X-Ray VPC endpoint is about $7/month.
 - **Free tier:** Lambda, API Gateway, SQS, CloudFront (6 distributions), S3, ECR and EventBridge Scheduler stay within it.
 - **RDS** `db.t3.micro` SQL Server Express: covered by the free tier or free-plan credits. It is the only always-on database, shared by the 4 service databases.
 - **SQS interface endpoint:** about $7/month (one AZ). It is what lets the Lambdas reach SQS without a NAT gateway.

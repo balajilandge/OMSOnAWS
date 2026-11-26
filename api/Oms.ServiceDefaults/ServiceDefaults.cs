@@ -21,6 +21,8 @@ using Microsoft.OpenApi.Models;
 using Oms.Core.Data;
 using Oms.Core.Domain;
 using Oms.Core.Messaging;
+using Oms.Core.Observability;
+using OpenTelemetry.Trace;
 using Oms.Core.Tenancy;
 using Swashbuckle.AspNetCore.SwaggerGen;
 
@@ -86,6 +88,16 @@ public static class ServiceDefaultsExtensions
         builder.Services.AddOmsTenancy();
         if (!OnLambda) builder.Services.AddHostedService<PeriodicTaskRunner>();
 
+        // Distributed tracing to AWS X-Ray (OpenTelemetry): requests, SQL, SQS/DynamoDB calls, HTTP calls, events.
+        builder.Services.AddOmsTracing(config, $"omsonaws-{service}", t => t
+            .AddAspNetCoreInstrumentation(o =>
+            {
+                o.Filter = ctx => !(ctx.Request.Path.Value ?? "").Contains("/swagger", StringComparison.OrdinalIgnoreCase)
+                    && !(ctx.Request.Path.Value ?? "").EndsWith("/health", StringComparison.OrdinalIgnoreCase);
+                o.RecordException = true;
+            })
+            .AddHttpClientInstrumentation());
+
         builder.Services.AddControllers()
             .AddJsonOptions(o => o.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
         builder.Services.AddProblemDetails();
@@ -137,6 +149,14 @@ public static class ServiceDefaultsExtensions
 
     public static WebApplication UseOmsServiceDefaults(this WebApplication app, string service)
     {
+        // Lambda freezes the process after each response: send this request's spans before returning.
+        if (OnLambda)
+            app.Use(async (ctx, next) =>
+            {
+                try { await next(ctx); }
+                finally { OmsTracing.Flush(ctx.RequestServices); }
+            });
+
         app.UseExceptionHandler(errorApp => errorApp.Run(async ctx =>
         {
             var ex = ctx.Features.Get<IExceptionHandlerFeature>()?.Error;
@@ -221,6 +241,8 @@ public static class ServiceDefaultsExtensions
         var tenant = Tenants.Find(code);
         if (tenant is null) { await Problem(ctx, StatusCodes.Status400BadRequest, $"Unknown tenant '{code}'."); return; }
         ctx.RequestServices.GetRequiredService<TenantContext>().Set(tenant.Code);
+        System.Diagnostics.Activity.Current?.SetTag("oms.tenant", tenant.Code);   // X-Ray annotation: filter traces by tenant
+        if (ctx.User.FindFirst(OmsClaims.Role)?.Value is { } role) System.Diagnostics.Activity.Current?.SetTag("oms.role", role);
 
         await next(ctx);
 
@@ -254,6 +276,7 @@ public static class ServiceDefaultsExtensions
             var services = app.Services;
             var log = services.GetRequiredService<ILoggerFactory>().CreateLogger("Oms.Events");
             var consumer = services.GetRequiredService<IEventProcessor>();
+            OmsTracing.Start(services);   // the host is not started in this mode; create the tracer explicitly
 
             async Task<SQSBatchResponse> Handle(SQSEvent evt, ILambdaContext context)
             {
@@ -266,6 +289,7 @@ public static class ServiceDefaultsExtensions
                         try { await task.RunAsync(CancellationToken.None); }
                         catch (Exception ex) { log.LogError(ex, "Periodic task {Task} failed", task.GetType().Name); }
                     }
+                    OmsTracing.Flush(services);
                     return new SQSBatchResponse(failures);
                 }
                 foreach (var record in evt.Records)
@@ -282,6 +306,7 @@ public static class ServiceDefaultsExtensions
                         failures.Add(new SQSBatchResponse.BatchItemFailure { ItemIdentifier = record.MessageId });
                     }
                 }
+                OmsTracing.Flush(services);
                 return new SQSBatchResponse(failures);
             }
 

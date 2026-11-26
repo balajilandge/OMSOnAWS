@@ -166,6 +166,48 @@ Resources:
       SecurityGroupIds: [!Ref EndpointSecurityGroup]
       PrivateDnsEnabled: true
 
+  # Same for X-Ray: the services send their trace segments to X-Ray through this endpoint.
+  XRayEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Interface
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.xray
+      VpcId: !Ref VpcId
+      SubnetIds: [!Select [0, !Ref SubnetIds]]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      PrivateDnsEnabled: true
+
+  # =====================================================================================
+  # Tracing (AWS X-Ray): sample every request in this internal environment; one trace group per tenant
+  # =====================================================================================
+  XRaySamplingRule:
+    Type: AWS::XRay::SamplingRule
+    Properties:
+      SamplingRule:
+        RuleName: !Sub ${AWS::StackName}-all
+        Priority: 100
+        FixedRate: 1.0
+        ReservoirSize: 10
+        ServiceName: !Sub ${AWS::StackName}-*
+        ServiceType: '*'
+        Host: '*'
+        HTTPMethod: '*'
+        URLPath: '*'
+        ResourceARN: '*'
+        Version: 1
+
+  XRayGroupAlc:
+    Type: AWS::XRay::Group
+    Properties:
+      GroupName: !Sub ${AWS::StackName}-alc
+      FilterExpression: 'annotation.tenant = "ALC"'
+
+  XRayGroupArc:
+    Type: AWS::XRay::Group
+    Properties:
+      GroupName: !Sub ${AWS::StackName}-arc
+      FilterExpression: 'annotation.tenant = "ARC"'
+
   # =====================================================================================
   # (4) Database: one RDS instance, one database per microservice (created by the DB deploy task)
   # =====================================================================================
@@ -275,6 +317,7 @@ Resources:
           - { Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: sts:AssumeRole }
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole
+        - arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess
       Policies:
         - PolicyName: integration-events
           PolicyDocument:
@@ -319,6 +362,7 @@ Resources:
       MemorySize: 1024
       Timeout: 30
       Role: !GetAtt LambdaRole.Arn
+      TracingConfig: { Mode: Active }
       Code: { S3Bucket: !Ref ArtifactsBucket, S3Key: !Sub 'releases/${ReleaseId}/lambda/auth.zip' }
       VpcConfig: { SecurityGroupIds: [!Ref ApiSecurityGroup], SubnetIds: !Ref SubnetIds }
       Environment:
@@ -366,6 +410,7 @@ Resources:
       MemorySize: 1024
       Timeout: 60
       Role: !GetAtt LambdaRole.Arn
+      TracingConfig: { Mode: Active }
       Code: { S3Bucket: !Ref ArtifactsBucket, S3Key: !Sub 'releases/${ReleaseId}/lambda/auth.zip' }
       VpcConfig: { SecurityGroupIds: [!Ref ApiSecurityGroup], SubnetIds: !Ref SubnetIds }
       Environment:
@@ -422,6 +467,7 @@ Resources:
       MemorySize: 1024
       Timeout: 30
       Role: !GetAtt LambdaRole.Arn
+      TracingConfig: { Mode: Active }
       Code: { S3Bucket: !Ref ArtifactsBucket, S3Key: !Sub 'releases/${ReleaseId}/lambda/kyc.zip' }
       VpcConfig: { SecurityGroupIds: [!Ref ApiSecurityGroup], SubnetIds: !Ref SubnetIds }
       Environment:
@@ -468,6 +514,7 @@ Resources:
       MemorySize: 1024
       Timeout: 60
       Role: !GetAtt LambdaRole.Arn
+      TracingConfig: { Mode: Active }
       Code: { S3Bucket: !Ref ArtifactsBucket, S3Key: !Sub 'releases/${ReleaseId}/lambda/kyc.zip' }
       VpcConfig: { SecurityGroupIds: [!Ref ApiSecurityGroup], SubnetIds: !Ref SubnetIds }
       Environment:
@@ -523,6 +570,7 @@ Resources:
       MemorySize: 1024
       Timeout: 30
       Role: !GetAtt LambdaRole.Arn
+      TracingConfig: { Mode: Active }
       Code: { S3Bucket: !Ref ArtifactsBucket, S3Key: !Sub 'releases/${ReleaseId}/lambda/cash.zip' }
       VpcConfig: { SecurityGroupIds: [!Ref ApiSecurityGroup], SubnetIds: !Ref SubnetIds }
       Environment:
@@ -569,6 +617,7 @@ Resources:
       MemorySize: 1024
       Timeout: 60
       Role: !GetAtt LambdaRole.Arn
+      TracingConfig: { Mode: Active }
       Code: { S3Bucket: !Ref ArtifactsBucket, S3Key: !Sub 'releases/${ReleaseId}/lambda/cash.zip' }
       VpcConfig: { SecurityGroupIds: [!Ref ApiSecurityGroup], SubnetIds: !Ref SubnetIds }
       Environment:
@@ -624,6 +673,7 @@ Resources:
       MemorySize: 1024
       Timeout: 30
       Role: !GetAtt LambdaRole.Arn
+      TracingConfig: { Mode: Active }
       Code: { S3Bucket: !Ref ArtifactsBucket, S3Key: !Sub 'releases/${ReleaseId}/lambda/orders.zip' }
       VpcConfig: { SecurityGroupIds: [!Ref ApiSecurityGroup], SubnetIds: !Ref SubnetIds }
       Environment:
@@ -670,6 +720,7 @@ Resources:
       MemorySize: 1024
       Timeout: 60
       Role: !GetAtt LambdaRole.Arn
+      TracingConfig: { Mode: Active }
       Code: { S3Bucket: !Ref ArtifactsBucket, S3Key: !Sub 'releases/${ReleaseId}/lambda/orders.zip' }
       VpcConfig: { SecurityGroupIds: [!Ref ApiSecurityGroup], SubnetIds: !Ref SubnetIds }
       Environment:
@@ -744,6 +795,7 @@ Resources:
           - { Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: sts:AssumeRole }
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+        - arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess
       Policies:
         - PolicyName: notify
           PolicyDocument:
@@ -770,6 +822,7 @@ Resources:
       MemorySize: 512
       Timeout: 30
       Role: !GetAtt NotifyRole.Arn
+      TracingConfig: { Mode: Active }
       Code: { S3Bucket: !Ref ArtifactsBucket, S3Key: !Sub 'releases/${ReleaseId}/lambda/notify.zip' }
       Environment:
         Variables:
@@ -811,6 +864,7 @@ Resources:
       MemorySize: 512
       Timeout: 60
       Role: !GetAtt NotifyRole.Arn
+      TracingConfig: { Mode: Active }
       Code: { S3Bucket: !Ref ArtifactsBucket, S3Key: !Sub 'releases/${ReleaseId}/lambda/notify.zip' }
       Environment:
         Variables:
@@ -863,7 +917,7 @@ Resources:
                 Action: secretsmanager:GetSecretValue
                 Resource: [!Ref DbSecret, !Ref DbAuthSecret, !Ref DbKycSecret, !Ref DbCashSecret, !Ref DbOrdersSecret, !Ref AdminAlcSecret, !Ref AdminArcSecret]
 
-  # Runtime role of the tasks: the APX sync job sends OrderExecuted events.
+  # Runtime role of the tasks: the APX sync job sends saga commands; all jobs send their traces to X-Ray.
   TaskRole:
     Type: AWS::IAM::Role
     Properties:
@@ -871,6 +925,8 @@ Resources:
         Version: '2012-10-17'
         Statement:
           - { Effect: Allow, Principal: { Service: ecs-tasks.amazonaws.com }, Action: sts:AssumeRole }
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess
       Policies:
         - PolicyName: send-integration-events
           PolicyDocument:
