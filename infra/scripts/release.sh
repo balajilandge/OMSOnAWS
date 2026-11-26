@@ -53,6 +53,7 @@ cmd_deploy_stack() {
   if ! aws cloudformation deploy \
       --stack-name "$STACK_NAME" \
       --template-file infra/oms-stack.yml \
+      --s3-bucket "$ARTIFACTS_BUCKET" --s3-prefix "releases/$release/cfn" \
       --role-arn "$CFN_ROLE_ARN" \
       --capabilities CAPABILITY_IAM \
       --no-fail-on-empty-changeset \
