@@ -457,7 +457,7 @@ Resources:
           RateLimit__TenantPerMinute: !Ref RateLimitTenantPerMinute
           RateLimit__UserWritesPerMinute: !Ref RateLimitUserWritesPerMinute
           RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
-          RateLimit__ForwardedHops: '2'   # CloudFront + API Gateway each append an address to X-Forwarded-For
+          RateLimit__ForwardedHops: '1'   # the last X-Forwarded-For entry is the one CloudFront appended (API Gateway adds none)
           RateLimit__Endpoint: !Sub ['https://${Dns}', { Dns: !Select [1, !Split [':', !Select [0, !GetAtt DynamoDbEndpoint.DnsEntries]]] }]
           # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
           ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
@@ -570,7 +570,7 @@ Resources:
           RateLimit__TenantPerMinute: !Ref RateLimitTenantPerMinute
           RateLimit__UserWritesPerMinute: !Ref RateLimitUserWritesPerMinute
           RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
-          RateLimit__ForwardedHops: '2'   # CloudFront + API Gateway each append an address to X-Forwarded-For
+          RateLimit__ForwardedHops: '1'   # the last X-Forwarded-For entry is the one CloudFront appended (API Gateway adds none)
           RateLimit__Endpoint: !Sub ['https://${Dns}', { Dns: !Select [1, !Split [':', !Select [0, !GetAtt DynamoDbEndpoint.DnsEntries]]] }]
           # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
           ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
@@ -682,7 +682,7 @@ Resources:
           RateLimit__TenantPerMinute: !Ref RateLimitTenantPerMinute
           RateLimit__UserWritesPerMinute: !Ref RateLimitUserWritesPerMinute
           RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
-          RateLimit__ForwardedHops: '2'   # CloudFront + API Gateway each append an address to X-Forwarded-For
+          RateLimit__ForwardedHops: '1'   # the last X-Forwarded-For entry is the one CloudFront appended (API Gateway adds none)
           RateLimit__Endpoint: !Sub ['https://${Dns}', { Dns: !Select [1, !Split [':', !Select [0, !GetAtt DynamoDbEndpoint.DnsEntries]]] }]
           # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
           ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
@@ -794,7 +794,7 @@ Resources:
           RateLimit__TenantPerMinute: !Ref RateLimitTenantPerMinute
           RateLimit__UserWritesPerMinute: !Ref RateLimitUserWritesPerMinute
           RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
-          RateLimit__ForwardedHops: '2'   # CloudFront + API Gateway each append an address to X-Forwarded-For
+          RateLimit__ForwardedHops: '1'   # the last X-Forwarded-For entry is the one CloudFront appended (API Gateway adds none)
           RateLimit__Endpoint: !Sub ['https://${Dns}', { Dns: !Select [1, !Split [':', !Select [0, !GetAtt DynamoDbEndpoint.DnsEntries]]] }]
           # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
           ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
@@ -946,7 +946,7 @@ Resources:
           RateLimit__TenantPerMinute: !Ref RateLimitTenantPerMinute
           RateLimit__UserWritesPerMinute: !Ref RateLimitUserWritesPerMinute
           RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
-          RateLimit__ForwardedHops: "2"
+          RateLimit__ForwardedHops: "1"
           Sms__Provider: Simulated          # placeholder gateway; 'Http' = real provider adapter (not implemented yet)
           Sms__ExposeSimulatedOtp: !Ref SmsTestMode
           Sms__Http__BaseUrl: !Sub '{{resolve:secretsmanager:${SmsGatewaySecret}:SecretString:baseUrl}}'
@@ -1118,7 +1118,7 @@ Resources:
           RateLimit__TenantPerMinute: !Ref RateLimitTenantPerMinute
           RateLimit__UserWritesPerMinute: !Ref RateLimitUserWritesPerMinute
           RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
-          RateLimit__ForwardedHops: "2"
+          RateLimit__ForwardedHops: "1"
           # The assistant's lookups call the same API as the portals, with the customer's own token.
           Chat__Services__auth: !Sub 'https://${ServicesApi}.execute-api.${AWS::Region}.amazonaws.com'
           Chat__Services__kyc: !Sub 'https://${ServicesApi}.execute-api.${AWS::Region}.amazonaws.com'

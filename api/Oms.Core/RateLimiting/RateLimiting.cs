@@ -26,7 +26,7 @@ public class RateLimitOptions
 
     /// <summary>
     /// Which entry of X-Forwarded-For, counted from the right, is the caller. CloudFront appends the viewer's address and
-    /// API Gateway appends CloudFront's, so on AWS it is 2. Entries further left are supplied by the client and not trusted.
+    /// API Gateway adds nothing, so on AWS it is 1. Entries further left are supplied by the client and not trusted.
     /// With 0 (local) the connection address is used.
     /// </summary>
     public int ForwardedHops { get; set; }
