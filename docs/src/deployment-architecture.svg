@@ -186,8 +186,8 @@
   <rect x="1504" y="672" width="255" height="96" rx="9" fill="#fce7f3" stroke="#be185d"/>
   <text x="1522" y="696" class="t2">CloudWatch Logs · X-Ray</text>
   <text x="1522" y="716" class="xs">logs: 11 Lambdas + ECS · 14 days</text>
-  <text x="1522" y="733" class="xs">X-Ray traces (OpenTelemetry), all</text>
-  <text x="1522" y="750" class="xs">services · group per tenant</text>
+  <text x="1522" y="733" class="xs">X-Ray traces (OpenTelemetry): writes,</text>
+  <text x="1522" y="750" class="xs">failures, events · group per tenant</text>
 
 
   <rect x="960" y="786" width="560" height="96" rx="10" fill="#ecfdf5" stroke="#047857"/>

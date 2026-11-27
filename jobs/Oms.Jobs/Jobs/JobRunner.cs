@@ -43,6 +43,7 @@ public static class JobRunner
             try
             {
                 var (processed, summary) = await ((IBatchJob)sp.GetRequiredService(jobType)).RunAsync(CancellationToken.None);
+                span?.SetTag("oms.items", processed);   // an idle run (0 items) is not kept in X-Ray
                 run.Status = JobRunStatus.Succeeded;
                 run.ItemsProcessed = processed;
                 run.Message = summary;

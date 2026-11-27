@@ -21,6 +21,10 @@ public class TracingOptions
     public bool Enabled { get; set; }
     /// <summary>"XRay" = send segments to AWS X-Ray (PutTraceSegments); "Log" = write the segment JSON to the log (local checks).</summary>
     public string Exporter { get; set; } = "XRay";
+    /// <summary>Keep read-only requests (GET) and idle batch runs too. Off by default: only meaningful traces are kept.</summary>
+    public bool KeepEverything { get; set; }
+    /// <summary>A read-only request slower than this is kept as meaningful (milliseconds).</summary>
+    public int SlowRequestMs { get; set; } = 1500;
 }
 
 /// <summary>
@@ -50,17 +54,25 @@ public static class OmsTracing
             .WithTracing(t =>
             {
                 t.AddXRayTraceId()
-                    .SetSampler(new ParentBasedSampler(new AlwaysOnSampler()))   // Lambda/X-Ray sampling rules decide via the trace header
+                    // A trace may only start at a request, an event or a job. Stray queries and SDK calls made by sweeps
+                    // and other background work (no parent) are not traced.
+                    .SetSampler(new ParentBasedSampler(new EntryPointSampler()))
                     .AddSource(SourceName)
                     .AddAWSInstrumentation()                                     // SQS, DynamoDB, X-Ray calls
-                    .AddEntityFrameworkCoreInstrumentation();                    // SQL Server queries
+                    .AddEntityFrameworkCoreInstrumentation(o =>                  // SQL Server queries, minus the plumbing reads
+                        o.Filter = (_, command) => !IsPlumbingQuery(command.CommandText));
                 instrument?.Invoke(t);
-                t.AddProcessor(sp => new BatchActivityExportProcessor(
+                t.AddProcessor(sp => new MeaningfulTraceProcessor(
                     new XRaySegmentExporter(serviceName, options, sp.GetRequiredService<ILoggerFactory>().CreateLogger("Oms.Tracing")),
-                    scheduledDelayMilliseconds: 1000));
+                    options, flushWhenRequestEnds: Environment.GetEnvironmentVariable("AWS_LAMBDA_FUNCTION_NAME") is not null));
             });
         return services;
     }
+
+    /// <summary>Inbox and outbox lookups run on every event and sweep; they say nothing about the business operation.</summary>
+    internal static bool IsPlumbingQuery(string? sql) =>
+        sql is not null && sql.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
+        && (sql.Contains("FROM [ProcessedMessages]", StringComparison.Ordinal) || sql.Contains("FROM [OutboxMessages]", StringComparison.Ordinal));
 
     /// <summary>Creates the tracer (needed where the host is not started: Lambda events mode, batch jobs).</summary>
     public static void Start(IServiceProvider services) => services.GetService<TracerProvider>();
@@ -77,6 +89,67 @@ public static class OmsTracing
         if (traceParent is not null && ActivityContext.TryParse(traceParent, null, out var parent))
             return Source.StartActivity(name, kind, parent);
         return Source.StartActivity(name, kind);
+    }
+}
+
+/// <summary>Starts a new trace only for a request (Server), an event (Consumer) or a job; everything else needs a parent.</summary>
+internal sealed class EntryPointSampler : Sampler
+{
+    public override SamplingResult ShouldSample(in SamplingParameters p) =>
+        new(p.Kind is ActivityKind.Server or ActivityKind.Consumer ? SamplingDecision.RecordAndSample : SamplingDecision.Drop);
+}
+
+/// <summary>
+/// Tail filter: keeps only meaningful traces. The spans of a request or job are held until its entry span ends, then sent
+/// or dropped. Kept: every state-changing request (POST, PUT, PATCH, DELETE), failed or throttled requests, slow reads, jobs
+/// that processed something or failed. Dropped: ordinary reads (GET), failed sign-ins of expired tokens (401), 404s, idle
+/// batch runs. Event consumers are always kept. On Lambda the kept trace is flushed at once, because the sandbox freezes
+/// as soon as the response is returned.
+/// </summary>
+internal sealed class MeaningfulTraceProcessor(BaseExporter<Activity> exporter, TracingOptions options, bool flushWhenRequestEnds)
+    : BaseProcessor<Activity>
+{
+    private readonly BatchActivityExportProcessor inner = new(exporter, scheduledDelayMilliseconds: 1000);
+
+    private sealed record Held(ActivitySpanId Root, List<Activity> Spans);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<ActivityTraceId, Held> held = new();
+
+    public override void OnStart(Activity a)
+    {
+        if (!options.KeepEverything && a.Parent is null && a.Kind == ActivityKind.Server)
+            held.TryAdd(a.TraceId, new Held(a.SpanId, []));
+    }
+
+    protected override bool OnForceFlush(int timeoutMilliseconds) => inner.ForceFlush(timeoutMilliseconds);
+    protected override bool OnShutdown(int timeoutMilliseconds) => inner.Shutdown(timeoutMilliseconds);
+    protected override void Dispose(bool disposing) { if (disposing) inner.Dispose(); base.Dispose(disposing); }
+
+    public override void OnEnd(Activity a)
+    {
+        if (!held.TryGetValue(a.TraceId, out var h)) { inner.OnEnd(a); return; }
+        if (a.SpanId != h.Root) { lock (h.Spans) h.Spans.Add(a); return; }
+
+        held.TryRemove(a.TraceId, out _);
+        if (!a.Recorded || !IsMeaningful(a, options)) return;   // not recorded = filtered out (health, Swagger)
+        Activity[] spans;
+        lock (h.Spans) spans = [.. h.Spans];
+        foreach (var s in spans) inner.OnEnd(s);
+        inner.OnEnd(a);
+        if (flushWhenRequestEnds) inner.ForceFlush(3000);
+    }
+
+    internal static bool IsMeaningful(Activity root, TracingOptions options)
+    {
+        if (root.Status == ActivityStatusCode.Error) return true;
+        if (root.GetTagItem("oms.job") is not null)   // batch job: only when it processed something (failures are errors above)
+            return root.GetTagItem("oms.items") is not (null or 0);
+
+        var method = Convert.ToString(root.GetTagItem("http.request.method") ?? root.GetTagItem("http.method"), CultureInfo.InvariantCulture);
+        var status = int.TryParse(Convert.ToString(root.GetTagItem("http.response.status_code") ?? root.GetTagItem("http.status_code"),
+            CultureInfo.InvariantCulture), out var s) ? s : 0;
+        if (method is not (null or "GET" or "HEAD" or "OPTIONS")) return true;
+        if (status >= 400 && status is not (401 or 404)) return true;
+        return root.Duration.TotalMilliseconds >= options.SlowRequestMs;
     }
 }
 

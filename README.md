@@ -105,13 +105,17 @@ Every microservice, event consumer and batch job is traced with **OpenTelemetry*
   - outgoing HTTP calls
   - each event published (`publish {Type}`) and consumed (`process {Type}`)
   - each batch job run, per tenant
+- **Only meaningful traces are kept.** A trace may only start at a request, an event or a job, and a filter (`MeaningfulTraceProcessor`) holds a request's spans until it ends:
+  - *Kept:* every state-changing request (POST, PUT, PATCH, DELETE), failed requests (4xx other than 401 and 404, and 5xx), reads slower than 1.5 s (`Tracing:SlowRequestMs`), every event consumed, and batch runs that processed something or failed.
+  - *Dropped:* ordinary reads (GET), health checks, Swagger, idle batch runs, the outbox sweep and saga-timeout sweeps, and the inbox and outbox look-ups.
+  - Set `Tracing:KeepEverything=true` to keep all traces when debugging.
 - **One trace across services.** The outbox stores the trace of the change that raised an event, and the message carries it into the consumer. A buy order is therefore one trace: Orders request → `ReserveCash` → Cash → `CashReserved` → Orders → `OrderOutcome` → Notifications.
 - **Searchable annotations:** `tenant`, `role`, `event_type`, `order`, `job`. The X-Ray groups `omsonaws-alc` and `omsonaws-arc` filter on `annotation.tenant`.
 - **How traces get to X-Ray:** `XRaySegmentExporter` (`api/Oms.Core/Observability`) converts the spans to X-Ray segments and sends them with `PutTraceSegments`, so no daemon or collector is needed. Lambdas send their spans at the end of each invocation. Only this exporter is X-Ray-specific; switching to OTLP/ADOT later is a one-line change.
 - **AWS setup:**
-  - Lambda active tracing is on for all 11 functions.
+  - Lambda active tracing is on for the 6 API functions. The 5 events functions use pass-through, so queue polls and scheduled sweeps do not create empty traces; each event is traced by the application.
   - An X-Ray VPC endpoint serves the Lambdas in the VPC.
-  - A 100% sampling rule (`omsonaws-all`) covers this internal environment.
+  - A 100% sampling rule (`omsonaws-all`) applies to the traces that are kept, because the filter has already removed the noise.
   - API Gateway HTTP APIs have no X-Ray support, so traces start at the Lambdas.
 - **Locally:** tracing is off. Set `Tracing:Enabled=true` (with `Exporter=Log`) to see the segment JSON in each service's log.
 

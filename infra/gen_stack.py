@@ -387,7 +387,7 @@ for svc, Name, desc in SERVICES:
       MemorySize: 1024
       Timeout: 60
       Role: !GetAtt LambdaRole.Arn
-      TracingConfig: {{ Mode: Active }}
+      TracingConfig: {{ Mode: PassThrough }}   # sweeps and queue polls make no traces of their own; each event is traced by the app
       Code: {{ S3Bucket: !Ref ArtifactsBucket, S3Key: !Sub 'releases/${{ReleaseId}}/lambda/{svc}.zip' }}
       VpcConfig: {{ SecurityGroupIds: [!Ref ApiSecurityGroup], SubnetIds: !Ref SubnetIds }}
       Environment:

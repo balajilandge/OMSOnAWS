@@ -110,7 +110,7 @@
   <tr><td>Secrets Manager (9)</td><td>DB master login, 4 service-login passwords, the JWT signing key, and a back-office admin for each tenant. Read at runtime; never stored in GitHub.</td></tr>
   <tr><td>S3 artifacts + ECR</td><td>Every release under <code>releases/&lt;id&gt;/</code> for 180 days (the template is staged there too); immutable image tags, last 30 kept.</td></tr>
   <tr><td>Chat (Lambda) + DynamoDB + Bedrock</td><td>The chatbot, running outside the VPC so it can call Bedrock and the API. DynamoDB table <code>omsonaws-chat</code> holds conversations (30 days), rate limits and handoff requests. <b>Amazon Bedrock</b> (Claude, Converse API with tools) answers when <code>ChatProvider=Bedrock</code>, with a guardrail that denies personal investment advice and masks personal data.</td></tr>
-  <tr><td>AWS X-Ray</td><td>Traces from all services (Lambda active tracing on all 11 functions), sent through an X-Ray VPC endpoint. A 100% sampling rule covers this internal environment, and the groups <code>omsonaws-alc</code> and <code>omsonaws-arc</code> filter traces by tenant.</td></tr>
+  <tr><td>AWS X-Ray</td><td>Traces from all services, kept only for meaningful operations (writes, failures, slow reads, events, batch runs with work). Lambda active tracing is on for the 6 API functions. Sent through an X-Ray VPC endpoint. A 100% sampling rule applies to the traces that are kept, and the groups <code>omsonaws-alc</code> and <code>omsonaws-arc</code> filter traces by tenant.</td></tr>
   <tr><td>CloudWatch Logs · IAM</td><td>Logs for the 8 Lambdas and the ECS tasks (14 days). The GitHub OIDC deploy role and the CloudFormation execution role.</td></tr>
 </table>
 
@@ -196,6 +196,7 @@
 <p>The services use <b>OpenTelemetry</b>, because AWS moved the X-Ray SDKs to maintenance mode in February 2026, with end of support in February 2027. The traces go to X-Ray.</p>
 <ul>
   <li><b>What is traced:</b> incoming requests, SQL queries, SQS and DynamoDB calls, HTTP calls, each event published and consumed, and each batch job run.</li>
+  <li><b>Only meaningful traces are kept:</b> writes (POST, PUT, PATCH, DELETE), failed requests, slow reads, every event consumed, and batch runs that processed something or failed. Ordinary reads, health checks, idle batch runs and background sweeps are dropped.</li>
   <li><b>One trace across services:</b> the outbox keeps the trace of the change that raised each event, so a buy order shows as one trace: Orders request → ReserveCash → Cash → CashReserved → Orders → OrderOutcome → Notifications.</li>
   <li><b>Annotations</b> (tenant, role, event type, order number, job) make traces searchable, and each tenant has an X-Ray group.</li>
   <li><b>Exporter:</b> a small exporter converts the spans to X-Ray segments, so no daemon or collector is needed. Moving to OTLP/ADOT later is a one-line change.</li>

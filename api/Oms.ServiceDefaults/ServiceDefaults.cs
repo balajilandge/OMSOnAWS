@@ -149,14 +149,7 @@ public static class ServiceDefaultsExtensions
 
     public static WebApplication UseOmsServiceDefaults(this WebApplication app, string service)
     {
-        // Lambda freezes the process after each response: send this request's spans before returning.
-        if (OnLambda)
-            app.Use(async (ctx, next) =>
-            {
-                try { await next(ctx); }
-                finally { OmsTracing.Flush(ctx.RequestServices); }
-            });
-
+        // Lambda freezes the process after each response; MeaningfulTraceProcessor sends a kept trace as soon as its request ends.
         app.UseExceptionHandler(errorApp => errorApp.Run(async ctx =>
         {
             var ex = ctx.Features.Get<IExceptionHandlerFeature>()?.Error;
