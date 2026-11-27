@@ -82,7 +82,7 @@ Parameters:
     AllowedValues: [ENABLED, DISABLED]
   RateLimitMode:
     Type: String
-    Default: Log
+    Default: Enforce
     AllowedValues: [Off, Log, Enforce]
     Description: >-
       API rate limits. Off = not counted. Log = counted and logged, never blocked (first rollout and checks).
