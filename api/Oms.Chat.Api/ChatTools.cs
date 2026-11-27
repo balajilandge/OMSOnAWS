@@ -66,7 +66,7 @@ public sealed class HttpChatTools(HttpClient http, IOptions<ChatOptions> options
         // The lookup is the customer's own request: pass on their address so the rate limits count it against them,
         // not against this function's shared outbound address.
         message.Headers.TryAddWithoutValidation("X-Forwarded-For", Oms.Core.RateLimiting.RateLimiter.ClientIp(
-            request.Headers["X-Forwarded-For"].FirstOrDefault(), context.HttpContext.Connection.RemoteIpAddress?.ToString(), rateLimit.ForwardedHops));
+            request.Headers["X-Forwarded-For"].ToString(), context.HttpContext.Connection.RemoteIpAddress?.ToString(), rateLimit.ForwardedHops));
         using var response = await http.SendAsync(message, ct);
         var body = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)

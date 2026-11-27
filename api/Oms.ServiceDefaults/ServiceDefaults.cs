@@ -200,7 +200,7 @@ public static class ServiceDefaultsExtensions
             service, status = "ok", release, tenants, time = DateTime.UtcNow,
             caller = new
             {
-                ip = RateLimiter.ClientIp(ctx.Request.Headers["X-Forwarded-For"].FirstOrDefault(), ctx.Connection.RemoteIpAddress?.ToString(), rateLimit.ForwardedHops),
+                ip = RateLimiter.ClientIp(ctx.Request.Headers["X-Forwarded-For"].ToString(), ctx.Connection.RemoteIpAddress?.ToString(), rateLimit.ForwardedHops),
                 forwardedFor = ctx.Request.Headers["X-Forwarded-For"].ToString(),
                 connection = ctx.Connection.RemoteIpAddress?.ToString(),
                 hops = rateLimit.ForwardedHops,
@@ -279,7 +279,7 @@ public static class ServiceDefaultsExtensions
             return;
         }
 
-        var ip = RateLimiter.ClientIp(ctx.Request.Headers["X-Forwarded-For"].FirstOrDefault(), ctx.Connection.RemoteIpAddress?.ToString(), limiter.Options.ForwardedHops);
+        var ip = RateLimiter.ClientIp(ctx.Request.Headers["X-Forwarded-For"].ToString(), ctx.Connection.RemoteIpAddress?.ToString(), limiter.Options.ForwardedHops);
         var tenant = ctx.RequestServices.GetRequiredService<TenantContext>().Tenant;
         var user = ctx.User.FindFirst(OmsClaims.UserId)?.Value;
         var write = !(HttpMethods.IsGet(method) || HttpMethods.IsHead(method));

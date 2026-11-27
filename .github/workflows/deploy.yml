@@ -145,6 +145,8 @@ jobs:
       RATE_LIMIT_TENANT: ${{ vars.RATE_LIMIT_TENANT }}
       RATE_LIMIT_USER_WRITES: ${{ vars.RATE_LIMIT_USER_WRITES }}
       RATE_LIMIT_USER_READS: ${{ vars.RATE_LIMIT_USER_READS }}
+      WAF_MODE: ${{ vars.WAF_MODE }}                      # Count (default) or Block
+      WAF_SIGNIN_PER_MINUTE: ${{ vars.WAF_SIGNIN_PER_MINUTE }}
     steps:
       - uses: actions/checkout@v5
 

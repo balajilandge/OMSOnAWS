@@ -49,6 +49,18 @@ Parameters:
     Type: String
     Default: ENABLED
     AllowedValues: [ENABLED, DISABLED]
+  WafMode:
+    Type: String
+    Default: Count
+    AllowedValues: [Count, Block]
+    Description: >-
+      AWS WAF on the six CloudFront distributions. Count = rules only count and record matching requests (first rollout).
+      Block = matching requests are blocked (403).
+  WafSignInRequestsPer60Seconds:
+    Type: Number
+    Default: 20
+    MinValue: 10
+    Description: Sign-in, verify-code, resend-code and register requests per caller IP per 60 seconds. TEST value.
   RateLimitMode:
     Type: String
     Default: Enforce
@@ -72,6 +84,9 @@ Parameters:
     Type: Number
     Default: 10
     Description: Reads (GET) per minute for one signed-in user. TEST value; planned 120.
+
+Conditions:
+  WafBlocks: !Equals [!Ref WafMode, Block]
 
 Resources:
   # =====================================================================================
@@ -247,6 +262,52 @@ Resources:
         Version: '2012-10-17'
         Statement:
           - { Effect: Allow, Action: dynamodb:UpdateItem, Resource: !GetAtt RateLimitTable.Arn }
+
+  # =====================================================================================
+  # AWS WAF in front of all six CloudFront distributions (global scope, so it lives in us-east-1). Shield Standard is automatic.
+  # In Count mode the rules only record what they would block.
+  # =====================================================================================
+  WebAcl:
+    Type: AWS::WAFv2::WebACL
+    Properties:
+      Name: !Sub ${AWS::StackName}-web
+      Scope: CLOUDFRONT
+      DefaultAction: { Allow: {} }
+      Description: OMS portals and API - common attacks, known bad inputs, bad IPs, sign-in flood limit
+      VisibilityConfig: { SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: omsonaws-web }
+      Rules:
+        - Name: SignInFloodPerIp
+          Priority: 1
+          Action: !If [WafBlocks, { Block: {} }, { Count: {} }]
+          Statement:
+            RateBasedStatement:
+              Limit: !Ref WafSignInRequestsPer60Seconds
+              EvaluationWindowSec: 60
+              AggregateKeyType: IP
+              ScopeDownStatement:
+                OrStatement:
+                  Statements:
+                    - ByteMatchStatement: { SearchString: /api/auth/login, FieldToMatch: { UriPath: {} }, PositionalConstraint: STARTS_WITH, TextTransformations: [{ Priority: 0, Type: LOWERCASE }] }
+                    - ByteMatchStatement: { SearchString: /api/auth/register, FieldToMatch: { UriPath: {} }, PositionalConstraint: STARTS_WITH, TextTransformations: [{ Priority: 0, Type: LOWERCASE }] }
+          VisibilityConfig: { SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: omsonaws-signin-flood }
+        - Name: IpReputation
+          Priority: 2
+          OverrideAction: !If [WafBlocks, { None: {} }, { Count: {} }]
+          Statement:
+            ManagedRuleGroupStatement: { VendorName: AWS, Name: AWSManagedRulesAmazonIpReputationList }
+          VisibilityConfig: { SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: omsonaws-ip-reputation }
+        - Name: KnownBadInputs
+          Priority: 3
+          OverrideAction: !If [WafBlocks, { None: {} }, { Count: {} }]
+          Statement:
+            ManagedRuleGroupStatement: { VendorName: AWS, Name: AWSManagedRulesKnownBadInputsRuleSet }
+          VisibilityConfig: { SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: omsonaws-known-bad-inputs }
+        - Name: CommonRules
+          Priority: 4
+          OverrideAction: !If [WafBlocks, { None: {} }, { Count: {} }]
+          Statement:
+            ManagedRuleGroupStatement: { VendorName: AWS, Name: AWSManagedRulesCommonRuleSet }
+          VisibilityConfig: { SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: omsonaws-common-rules }
 
   # =====================================================================================
   # Tracing (AWS X-Ray): sample every request in this internal environment; one trace group per tenant
@@ -457,7 +518,7 @@ Resources:
           RateLimit__TenantPerMinute: !Ref RateLimitTenantPerMinute
           RateLimit__UserWritesPerMinute: !Ref RateLimitUserWritesPerMinute
           RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
-          RateLimit__ForwardedHops: '1'   # the last X-Forwarded-For entry is the one CloudFront appended (API Gateway adds none)
+          RateLimit__ForwardedHops: '2'   # X-Forwarded-For ends with: viewer (added by CloudFront), CloudFront edge (added by API Gateway)
           RateLimit__Endpoint: !Sub ['https://${Dns}', { Dns: !Select [1, !Split [':', !Select [0, !GetAtt DynamoDbEndpoint.DnsEntries]]] }]
           # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
           ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
@@ -570,7 +631,7 @@ Resources:
           RateLimit__TenantPerMinute: !Ref RateLimitTenantPerMinute
           RateLimit__UserWritesPerMinute: !Ref RateLimitUserWritesPerMinute
           RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
-          RateLimit__ForwardedHops: '1'   # the last X-Forwarded-For entry is the one CloudFront appended (API Gateway adds none)
+          RateLimit__ForwardedHops: '2'   # X-Forwarded-For ends with: viewer (added by CloudFront), CloudFront edge (added by API Gateway)
           RateLimit__Endpoint: !Sub ['https://${Dns}', { Dns: !Select [1, !Split [':', !Select [0, !GetAtt DynamoDbEndpoint.DnsEntries]]] }]
           # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
           ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
@@ -682,7 +743,7 @@ Resources:
           RateLimit__TenantPerMinute: !Ref RateLimitTenantPerMinute
           RateLimit__UserWritesPerMinute: !Ref RateLimitUserWritesPerMinute
           RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
-          RateLimit__ForwardedHops: '1'   # the last X-Forwarded-For entry is the one CloudFront appended (API Gateway adds none)
+          RateLimit__ForwardedHops: '2'   # X-Forwarded-For ends with: viewer (added by CloudFront), CloudFront edge (added by API Gateway)
           RateLimit__Endpoint: !Sub ['https://${Dns}', { Dns: !Select [1, !Split [':', !Select [0, !GetAtt DynamoDbEndpoint.DnsEntries]]] }]
           # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
           ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
@@ -794,7 +855,7 @@ Resources:
           RateLimit__TenantPerMinute: !Ref RateLimitTenantPerMinute
           RateLimit__UserWritesPerMinute: !Ref RateLimitUserWritesPerMinute
           RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
-          RateLimit__ForwardedHops: '1'   # the last X-Forwarded-For entry is the one CloudFront appended (API Gateway adds none)
+          RateLimit__ForwardedHops: '2'   # X-Forwarded-For ends with: viewer (added by CloudFront), CloudFront edge (added by API Gateway)
           RateLimit__Endpoint: !Sub ['https://${Dns}', { Dns: !Select [1, !Split [':', !Select [0, !GetAtt DynamoDbEndpoint.DnsEntries]]] }]
           # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
           ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
@@ -946,7 +1007,7 @@ Resources:
           RateLimit__TenantPerMinute: !Ref RateLimitTenantPerMinute
           RateLimit__UserWritesPerMinute: !Ref RateLimitUserWritesPerMinute
           RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
-          RateLimit__ForwardedHops: "1"
+          RateLimit__ForwardedHops: "2"
           Sms__Provider: Simulated          # placeholder gateway; 'Http' = real provider adapter (not implemented yet)
           Sms__ExposeSimulatedOtp: !Ref SmsTestMode
           Sms__Http__BaseUrl: !Sub '{{resolve:secretsmanager:${SmsGatewaySecret}:SecretString:baseUrl}}'
@@ -1118,7 +1179,7 @@ Resources:
           RateLimit__TenantPerMinute: !Ref RateLimitTenantPerMinute
           RateLimit__UserWritesPerMinute: !Ref RateLimitUserWritesPerMinute
           RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
-          RateLimit__ForwardedHops: "1"
+          RateLimit__ForwardedHops: "2"
           # The assistant's lookups call the same API as the portals, with the customer's own token.
           Chat__Services__auth: !Sub 'https://${ServicesApi}.execute-api.${AWS::Region}.amazonaws.com'
           Chat__Services__kyc: !Sub 'https://${ServicesApi}.execute-api.${AWS::Region}.amazonaws.com'
@@ -1479,6 +1540,7 @@ Resources:
     Type: AWS::CloudFront::Distribution
     Properties:
       DistributionConfig:
+        WebACLId: !GetAtt WebAcl.Arn
         Enabled: true
         Comment: OMS ALC Alpha Capital - onboarding (KYC) portal
         DefaultRootObject: index.html
@@ -1508,6 +1570,7 @@ Resources:
     Type: AWS::CloudFront::Distribution
     Properties:
       DistributionConfig:
+        WebACLId: !GetAtt WebAcl.Arn
         Enabled: true
         Comment: OMS ARC Al Rajhi Capital - onboarding (KYC) portal
         DefaultRootObject: index.html
@@ -1559,6 +1622,7 @@ Resources:
     Type: AWS::CloudFront::Distribution
     Properties:
       DistributionConfig:
+        WebACLId: !GetAtt WebAcl.Arn
         Enabled: true
         Comment: OMS ALC Alpha Capital - customer portal
         DefaultRootObject: index.html
@@ -1588,6 +1652,7 @@ Resources:
     Type: AWS::CloudFront::Distribution
     Properties:
       DistributionConfig:
+        WebACLId: !GetAtt WebAcl.Arn
         Enabled: true
         Comment: OMS ARC Al Rajhi Capital - customer portal
         DefaultRootObject: index.html
@@ -1640,6 +1705,7 @@ Resources:
     Type: AWS::CloudFront::Distribution
     Properties:
       DistributionConfig:
+        WebACLId: !GetAtt WebAcl.Arn
         Enabled: true
         Comment: OMS ALC Alpha Capital - back office
         DefaultRootObject: index.html
@@ -1669,6 +1735,7 @@ Resources:
     Type: AWS::CloudFront::Distribution
     Properties:
       DistributionConfig:
+        WebACLId: !GetAtt WebAcl.Arn
         Enabled: true
         Comment: OMS ARC Al Rajhi Capital - back office
         DefaultRootObject: index.html

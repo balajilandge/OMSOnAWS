@@ -120,7 +120,7 @@
   <text x="1360" y="289" class="xs" text-anchor="middle">ANY /api/{service}/{proxy+} · Swagger /api/{service}/swagger</text>
 
   <rect x="955" y="314" width="810" height="342" rx="12" fill="none" stroke="#94a3b8" stroke-dasharray="7 5"/>
-  <text x="972" y="648" class="xs">Default VPC · security groups · no NAT gateway (SQS, X-Ray, DynamoDB interface endpoints) · rate limits IP/tenant/user: DynamoDB</text>
+  <text x="972" y="648" class="xs">Default VPC · security groups · no NAT gateway (SQS, X-Ray, DynamoDB interface endpoints) · rate limits IP/tenant/user: DynamoDB · WAF on CloudFront</text>
 
   <g>
     <rect x="972" y="328" width="185" height="64" rx="9" fill="#fff4e5" stroke="#c2410c"/>

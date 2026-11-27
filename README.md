@@ -94,6 +94,21 @@ A chat assistant in the customer portal answers questions about the customer's o
 - **Handoff.** "Talk to a person" raises a request with the recent conversation attached; staff see it under **Chat requests** in the back office.
 - **FAQ.** The answers are per tenant (`Knowledge` in `Safety.cs`) and sit in the model prompt. A Bedrock Knowledge Base over real fund documents can replace them later.
 
+### AWS WAF and Shield
+
+An AWS WAF web ACL (`omsonaws-web`, global scope, in us-east-1) is attached to all six CloudFront distributions, so it sees the real caller address before any Lambda starts. **Shield Standard** is on automatically and costs nothing. Shield Advanced (about $3,000/month) is not used.
+
+| Rule | What it does |
+|---|---|
+| `SignInFloodPerIp` | Rate-based rule: sign-in, verify-code, resend-code and register requests per caller IP per 60 seconds (test value 20, minimum allowed 10) |
+| `IpReputation` | AWS managed list of known bad sources |
+| `KnownBadInputs` | AWS managed rules for known exploit patterns |
+| `CommonRules` | AWS managed core rule set (common web attacks) |
+
+- **Mode:** the stack parameter `WafMode` is `Count` (default: rules record what they would block, nothing is blocked) or `Block` (403). Review the sampled requests and the `omsonaws-*` metrics in the WAF console, then switch to `Block`. Set the repository variables `WAF_MODE` and `WAF_SIGNIN_PER_MINUTE` to change them without a code change.
+- **Cost:** about $5 for the web ACL plus $1 for each of the 4 rules a month, and $0.60 per million requests. Bot Control and account-takeover prevention are not enabled (each costs about $10 a month extra). WAF logging is not enabled.
+- **Next to the app limits:** WAF stops floods at CloudFront; the per-IP, per-tenant and per-user limits below still apply inside the services.
+
 ### API rate limiting
 
 Every API call is counted against three limits, in one middleware shared by all six services (`api/Oms.Core/RateLimiting`, `RateLimitMiddleware` in `ServiceDefaults.cs`). Over a limit, the request gets **429 Too Many Requests** with a `Retry-After` header and an `X-RateLimit-Scope` header (`ip`, `tenant`, `user-write` or `user-read`). The portals show "Too many requests. Please try again in N seconds."
@@ -107,7 +122,7 @@ Every API call is counted against three limits, in one middleware shared by all 
 
 - **Order of checks:** IP, then tenant, then user. A rejected request stops at the first limit it breaks, so a flood from one address cannot use up other callers' allowance. Not counted: health checks, Swagger, internal event calls, `OPTIONS`, the SQS consumers and the batch jobs.
 - **Shared counters:** one DynamoDB item per key per minute (`omsonaws-ratelimit`, atomic increment, time-to-live of 2 minutes), so the count is exact across every service and Lambda copy. It is a fixed one-minute window: a caller can send up to twice the limit across a window boundary. The four Lambdas in the VPC reach the table through a DynamoDB interface endpoint (about $7/month). If DynamoDB cannot be reached the request is allowed and a warning is logged.
-- **Caller address:** CloudFront appends the viewer's address to `X-Forwarded-For` and API Gateway adds nothing, so the caller is the last entry (`RateLimit__ForwardedHops=1`). Entries to the left are supplied by the client and ignored. (This was found by testing on AWS: an earlier setting of 2 let a client change its identity by sending its own header.) The Chat service passes the customer's address on to the lookups it makes, so they count against that customer.
+- **Caller address:** the service sees `X-Forwarded-For` as `[anything the client sent,] viewer, CloudFront edge`: CloudFront appends the viewer's address and API Gateway appends CloudFront's. The caller is therefore the second entry from the right (`RateLimit__ForwardedHops=2`); entries to the left are supplied by the client and ignored. `/api/<service>/health` shows the address it resolved (`caller`). The Chat service passes the customer's address on to the lookups it makes, so they count against that customer. (Found by testing on AWS: reading only the first header value, or the wrong position, let a client change its identity by sending its own header.)
 - **Settings (stack parameters):** `RateLimitMode` (`Off`, `Log`, `Enforce`), `RateLimitIpPerMinute`, `RateLimitTenantPerMinute`, `RateLimitUserWritesPerMinute`, `RateLimitUserReadsPerMinute`. The default mode is `Log`: requests over a limit are logged (`Rate limit ... exceeded ... log only, allowed`) but not blocked. Change the default to `Enforce` in `infra/gen_stack.py` to start blocking, and raise the limits to the planned values when testing is done.
 - **Unchanged:** the chat's own 30 messages per 10 minutes and the sign-in code limits still apply, and API Gateway's own throttle (50 requests/second) is still the outer guard.
 - **Locally:** off unless `RateLimit__Mode=Enforce` (or `Log`) is set. The counters are then in memory.
