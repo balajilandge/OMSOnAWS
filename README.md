@@ -200,6 +200,10 @@ Runs on every push to `main` that touches app code or infra.
 | **Smoke test** | For each tenant: every portal serves this release and that tenant's config, every service's `/health` reports the release, and the tenant sees only its own funds from its database. |
 | **Auto-rollback** | If any step after the build fails, the previous release's Lambdas, jobs and portals are redeployed and smoke-tested. |
 
+**Deployment sequence, end to end** (source: `docs/src/deployment-sequence.svg`):
+
+![Deployment sequence](docs/deployment-sequence.png)
+
 ### Rollback
 - **Code and portals**: *Actions → Deploy to AWS → Run workflow* with `release` set to an earlier release id. This skips the build and the DB step. Releases are kept for 180 days; images for the last 30 releases.
 - **Back to before the database split**: the template still passes the old `ConnectionStrings__OmsDb` settings, and the old `AlphaOms` database is left untouched. So releases before the split still run if you roll back to them, using their single database and without tenants. Drop `AlphaOms` once you no longer need that.

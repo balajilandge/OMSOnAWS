@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 1536" width="2000" height="1536">
+<style>
+text { font-family: "Segoe UI", Arial, sans-serif; fill: #1d2433; }
+.t { font-size: 14px; font-weight: 700; }
+.h { font-size: 22px; font-weight: 700; }
+.sub { font-size: 13px; fill: #4b5563; }
+.ph { font-size: 14px; font-weight: 700; fill: #1e3a8a; }
+.lbl { font-size: 12.5px; paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
+.num { font-size: 11px; font-weight: 700; fill: #fff; }
+</style>
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#374151"/></marker></defs>
+<rect width="2000" height="1536" fill="#ffffff"/>
+<text x="24" y="34" class="h">OMS on AWS: deployment sequence, end to end</text>
+<text x="24" y="58" class="sub">Push to main → GitHub Actions (OIDC, no stored keys) → release artifacts → database snapshot and migration → CloudFormation → portals → smoke test → automatic rollback on failure</text>
+<line x1="110" y1="144" x2="110" y2="1516" stroke="#9ca3af" stroke-width="1.2" stroke-dasharray="3 5"/>
+<rect x="42" y="76" width="136" height="66" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="110" y="102" class="t" text-anchor="middle">Developer</text>
+<line x1="282" y1="144" x2="282" y2="1516" stroke="#9ca3af" stroke-width="1.2" stroke-dasharray="3 5"/>
+<rect x="214" y="76" width="136" height="66" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="282" y="102" class="t" text-anchor="middle">GitHub</text>
+<text x="282" y="121" class="t" text-anchor="middle">repository</text>
+<line x1="454" y1="144" x2="454" y2="1516" stroke="#9ca3af" stroke-width="1.2" stroke-dasharray="3 5"/>
+<rect x="386" y="76" width="136" height="66" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="454" y="102" class="t" text-anchor="middle">Actions job</text>
+<text x="454" y="121" class="t" text-anchor="middle">“build”</text>
+<line x1="626" y1="144" x2="626" y2="1516" stroke="#9ca3af" stroke-width="1.2" stroke-dasharray="3 5"/>
+<rect x="558" y="76" width="136" height="66" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="626" y="102" class="t" text-anchor="middle">AWS IAM / STS</text>
+<text x="626" y="121" class="t" text-anchor="middle">(OIDC)</text>
+<line x1="798" y1="144" x2="798" y2="1516" stroke="#9ca3af" stroke-width="1.2" stroke-dasharray="3 5"/>
+<rect x="730" y="76" width="136" height="66" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="798" y="102" class="t" text-anchor="middle">ECR + S3</text>
+<text x="798" y="121" class="t" text-anchor="middle">artifacts</text>
+<line x1="970" y1="144" x2="970" y2="1516" stroke="#9ca3af" stroke-width="1.2" stroke-dasharray="3 5"/>
+<rect x="902" y="76" width="136" height="66" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="970" y="102" class="t" text-anchor="middle">Actions job</text>
+<text x="970" y="121" class="t" text-anchor="middle">“deploy”</text>
+<line x1="1142" y1="144" x2="1142" y2="1516" stroke="#9ca3af" stroke-width="1.2" stroke-dasharray="3 5"/>
+<rect x="1074" y="76" width="136" height="66" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="1142" y="102" class="t" text-anchor="middle">RDS SQL</text>
+<text x="1142" y="121" class="t" text-anchor="middle">Server</text>
+<line x1="1314" y1="144" x2="1314" y2="1516" stroke="#9ca3af" stroke-width="1.2" stroke-dasharray="3 5"/>
+<rect x="1246" y="76" width="136" height="66" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="1314" y="102" class="t" text-anchor="middle">CloudFormation</text>
+<text x="1314" y="121" class="t" text-anchor="middle">stack</text>
+<line x1="1486" y1="144" x2="1486" y2="1516" stroke="#9ca3af" stroke-width="1.2" stroke-dasharray="3 5"/>
+<rect x="1418" y="76" width="136" height="66" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="1486" y="102" class="t" text-anchor="middle">ECS Fargate</text>
+<text x="1486" y="121" class="t" text-anchor="middle">db-deploy</text>
+<line x1="1658" y1="144" x2="1658" y2="1516" stroke="#9ca3af" stroke-width="1.2" stroke-dasharray="3 5"/>
+<rect x="1590" y="76" width="136" height="66" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="1658" y="102" class="t" text-anchor="middle">Lambdas, API GW,</text>
+<text x="1658" y="121" class="t" text-anchor="middle">batch jobs</text>
+<line x1="1830" y1="144" x2="1830" y2="1516" stroke="#9ca3af" stroke-width="1.2" stroke-dasharray="3 5"/>
+<rect x="1762" y="76" width="136" height="66" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+<text x="1830" y="102" class="t" text-anchor="middle">S3 + CloudFront</text>
+<text x="1830" y="121" class="t" text-anchor="middle">portals</text>
+<rect x="20" y="168" width="1960" height="26" rx="5" fill="#e8eefc" stroke="#c3d0f0"/>
+<text x="34" y="186" class="ph">1  Trigger and build  (job “build”)</text>
+<line x1="115" y1="218" x2="280" y2="218" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="93" cy="218" r="9" fill="#2563eb"/><text x="93" y="222" class="num" text-anchor="middle">1</text>
+<text x="196.0" y="212" class="lbl" text-anchor="middle">git push to main</text>
+<line x1="287" y1="256" x2="452" y2="256" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="265" cy="256" r="9" fill="#2563eb"/><text x="265" y="260" class="num" text-anchor="middle">2</text>
+<text x="368.0" y="250" class="lbl" text-anchor="middle">start workflow; release id = first 12 chars of commit SHA</text>
+<line x1="459" y1="294" x2="624" y2="294" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="437" cy="294" r="9" fill="#2563eb"/><text x="437" y="298" class="num" text-anchor="middle">3</text>
+<text x="540.0" y="288" class="lbl" text-anchor="middle">OIDC token: AssumeRoleWithWebIdentity (no stored keys)</text>
+<line x1="621" y1="332" x2="456" y2="332" stroke="#374151" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arr)"/>
+<circle cx="643" cy="332" r="9" fill="#2563eb"/><text x="643" y="336" class="num" text-anchor="middle">4</text>
+<text x="540.0" y="326" class="lbl" text-anchor="middle">short-lived credentials</text>
+<path d="M459 364 h38 v22 h-38" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="437" cy="375" r="9" fill="#2563eb"/><text x="437" y="379" class="num" text-anchor="middle">5</text>
+<text x="506" y="378" class="lbl">build Lambda zips (.NET 10), Angular portals, SQL scripts</text>
+<line x1="459" y1="416" x2="796" y2="416" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="437" cy="416" r="9" fill="#2563eb"/><text x="437" y="420" class="num" text-anchor="middle">6</text>
+<text x="626.0" y="410" class="lbl" text-anchor="middle">push job + db-deploy images to ECR (tag = release id)</text>
+<line x1="459" y1="454" x2="796" y2="454" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="437" cy="454" r="9" fill="#2563eb"/><text x="437" y="458" class="num" text-anchor="middle">7</text>
+<text x="626.0" y="448" class="lbl" text-anchor="middle">upload releases/&lt;id&gt;/ lambda, web, db; manifest.json last</text>
+<rect x="20" y="490" width="1960" height="26" rx="5" fill="#e8eefc" stroke="#c3d0f0"/>
+<text x="34" y="508" class="ph">2  Plan, database and application deploy  (job “deploy”, runs only if build succeeded)</text>
+<line x1="459" y1="540" x2="968" y2="540" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="437" cy="540" r="9" fill="#2563eb"/><text x="437" y="544" class="num" text-anchor="middle">8</text>
+<text x="712.0" y="534" class="lbl" text-anchor="middle">build finished</text>
+<line x1="965" y1="578" x2="628" y2="578" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="987" cy="578" r="9" fill="#2563eb"/><text x="987" y="582" class="num" text-anchor="middle">9</text>
+<text x="798.0" y="572" class="lbl" text-anchor="middle">OIDC AssumeRole for deploy</text>
+<line x1="631" y1="616" x2="968" y2="616" stroke="#374151" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arr)"/>
+<circle cx="609" cy="616" r="9" fill="#2563eb"/><text x="609" y="620" class="num" text-anchor="middle">10</text>
+<text x="798.0" y="610" class="lbl" text-anchor="middle">short-lived credentials</text>
+<line x1="965" y1="654" x2="800" y2="654" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="987" cy="654" r="9" fill="#2563eb"/><text x="987" y="658" class="num" text-anchor="middle">11</text>
+<text x="884.0" y="648" class="lbl" text-anchor="middle">check the release is complete (manifest.json)</text>
+<line x1="975" y1="692" x2="1312" y2="692" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="953" cy="692" r="9" fill="#2563eb"/><text x="953" y="696" class="num" text-anchor="middle">12</text>
+<text x="1142.0" y="686" class="lbl" text-anchor="middle">read current ReleaseId / DbReleaseId (the rollback target)</text>
+<line x1="975" y1="730" x2="1140" y2="730" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="953" cy="730" r="9" fill="#2563eb"/><text x="953" y="734" class="num" text-anchor="middle">13</text>
+<text x="1056.0" y="724" class="lbl" text-anchor="middle">snapshot the database (keep the last 3)</text>
+<line x1="975" y1="768" x2="1312" y2="768" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="953" cy="768" r="9" fill="#2563eb"/><text x="953" y="772" class="num" text-anchor="middle">14</text>
+<text x="1142.0" y="762" class="lbl" text-anchor="middle">stage DB package: new DbReleaseId, apps stay on the old release</text>
+<line x1="1319" y1="806" x2="1484" y2="806" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="1297" cy="806" r="9" fill="#2563eb"/><text x="1297" y="810" class="num" text-anchor="middle">15</text>
+<text x="1400.0" y="800" class="lbl" text-anchor="middle">register db-deploy task definition</text>
+<line x1="975" y1="844" x2="1484" y2="844" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="953" cy="844" r="9" fill="#2563eb"/><text x="953" y="848" class="num" text-anchor="middle">16</text>
+<text x="1228.0" y="838" class="lbl" text-anchor="middle">run db-deploy task and wait</text>
+<line x1="1481" y1="882" x2="1144" y2="882" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="1503" cy="882" r="9" fill="#2563eb"/><text x="1503" y="886" class="num" text-anchor="middle">17</text>
+<text x="1314.0" y="876" class="lbl" text-anchor="middle">migrate 4 databases, service logins, reference data</text>
+<line x1="1481" y1="920" x2="972" y2="920" stroke="#374151" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arr)"/>
+<circle cx="1503" cy="920" r="9" fill="#2563eb"/><text x="1503" y="924" class="num" text-anchor="middle">18</text>
+<text x="1228.0" y="914" class="lbl" text-anchor="middle">exit code 0</text>
+<line x1="975" y1="958" x2="1312" y2="958" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="953" cy="958" r="9" fill="#2563eb"/><text x="953" y="962" class="num" text-anchor="middle">19</text>
+<text x="1142.0" y="952" class="lbl" text-anchor="middle">deploy stack with the new ReleaseId (template via S3)</text>
+<line x1="1319" y1="996" x2="1656" y2="996" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="1297" cy="996" r="9" fill="#2563eb"/><text x="1297" y="1000" class="num" text-anchor="middle">20</text>
+<text x="1486.0" y="990" class="lbl" text-anchor="middle">update 11 Lambdas, schedules and job task definitions</text>
+<rect x="1324" y="1018" width="356.0" height="26" rx="4" fill="#fff7d6" stroke="#e6c84f"/>
+<text x="1334" y="1036" class="lbl">any failure: CloudFormation rolls back by itself</text>
+<line x1="1309" y1="1072" x2="972" y2="1072" stroke="#374151" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arr)"/>
+<circle cx="1331" cy="1072" r="9" fill="#2563eb"/><text x="1331" y="1076" class="num" text-anchor="middle">21</text>
+<text x="1142.0" y="1066" class="lbl" text-anchor="middle">stack update complete</text>
+<rect x="20" y="1108" width="1960" height="26" rx="5" fill="#e8eefc" stroke="#c3d0f0"/>
+<text x="34" y="1126" class="ph">3  Portals, verification and rollback</text>
+<line x1="975" y1="1158" x2="1828" y2="1158" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="953" cy="1158" r="9" fill="#2563eb"/><text x="953" y="1162" class="num" text-anchor="middle">22</text>
+<text x="1400.0" y="1152" class="lbl" text-anchor="middle">publish each tenant’s portals + config.json, invalidate cache</text>
+<line x1="975" y1="1196" x2="1656" y2="1196" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="953" cy="1196" r="9" fill="#2563eb"/><text x="953" y="1200" class="num" text-anchor="middle">23</text>
+<text x="1314.0" y="1190" class="lbl" text-anchor="middle">smoke test through each tenant’s CloudFront URL (ALC, ARC)</text>
+<line x1="1653" y1="1234" x2="972" y2="1234" stroke="#374151" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arr)"/>
+<circle cx="1675" cy="1234" r="9" fill="#2563eb"/><text x="1675" y="1238" class="num" text-anchor="middle">24</text>
+<text x="1314.0" y="1228" class="lbl" text-anchor="middle">health shows the new release; sign-in works</text>
+<rect x="910" y="1258" width="990" height="26" rx="4" fill="#fde8e8" stroke="#f0b4b4"/>
+<text x="920" y="1276" class="ph" style="fill:#9b1c1c">ALT  if a step fails (build output stays in S3)</text>
+<line x1="975" y1="1312" x2="1312" y2="1312" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="953" cy="1312" r="9" fill="#2563eb"/><text x="953" y="1316" class="num" text-anchor="middle">25</text>
+<text x="1142.0" y="1306" class="lbl" text-anchor="middle">roll back to the previous release (apps + DB release)</text>
+<line x1="975" y1="1350" x2="1828" y2="1350" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="953" cy="1350" r="9" fill="#2563eb"/><text x="953" y="1354" class="num" text-anchor="middle">26</text>
+<text x="1400.0" y="1344" class="lbl" text-anchor="middle">republish the previous portals</text>
+<line x1="975" y1="1388" x2="1656" y2="1388" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="953" cy="1388" r="9" fill="#2563eb"/><text x="953" y="1392" class="num" text-anchor="middle">27</text>
+<text x="1314.0" y="1382" class="lbl" text-anchor="middle">smoke test the previous release</text>
+<line x1="965" y1="1430" x2="284" y2="1430" stroke="#374151" stroke-width="1.6" marker-end="url(#arr)"/>
+<circle cx="987" cy="1430" r="9" fill="#2563eb"/><text x="987" y="1434" class="num" text-anchor="middle">28</text>
+<text x="626.0" y="1424" class="lbl" text-anchor="middle">job summary: release id, mode, result</text>
+<line x1="277" y1="1468" x2="112" y2="1468" stroke="#374151" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arr)"/>
+<circle cx="299" cy="1468" r="9" fill="#2563eb"/><text x="299" y="1472" class="num" text-anchor="middle">29</text>
+<text x="196.0" y="1462" class="lbl" text-anchor="middle">run succeeded (or failed): notification</text>
+</svg>
