@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Release helpers used by .github/workflows/deploy.yml and run-job.yml (multi-tenant: ALC, ARC). Needs AWS credentials and these env vars:
-#   STACK_NAME, AWS_REGION   (ACCOUNT_ID, VPC_ID, SUBNET_IDS, ARTIFACTS_BUCKET, CFN_ROLE_ARN are resolved by `env`)
+#   STACK_NAME, AWS_REGION   (optional: RATE_LIMIT_MODE / _IP / _TENANT / _USER_WRITES / _USER_READS; ACCOUNT_ID, VPC_ID, SUBNET_IDS, ARTIFACTS_BUCKET, CFN_ROLE_ARN are resolved by `env`)
 # Usage: release.sh <command> [args]
 set -euo pipefail
 
@@ -72,7 +72,7 @@ cmd_deploy_stack() {
       --no-fail-on-empty-changeset \
       --parameter-overrides \
         VpcId="$VPC_ID" SubnetIds="$SUBNET_IDS" ArtifactsBucket="$ARTIFACTS_BUCKET" \
-        ReleaseId="$release" DbReleaseId="$db_release"; then
+        ReleaseId="$release" DbReleaseId="$db_release"         RateLimitMode="${RATE_LIMIT_MODE:-Enforce}" RateLimitIpPerMinute="${RATE_LIMIT_IP:-30}"         RateLimitTenantPerMinute="${RATE_LIMIT_TENANT:-20}" RateLimitUserWritesPerMinute="${RATE_LIMIT_USER_WRITES:-3}"         RateLimitUserReadsPerMinute="${RATE_LIMIT_USER_READS:-10}"; then
     # The first failures explain the rollback (later ones are just "cancelled" by it).
     echo "---- stack failures ----"
     aws cloudformation describe-stack-events --stack-name "$STACK_NAME" --max-items 300 --output text \

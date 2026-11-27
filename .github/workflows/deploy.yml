@@ -138,6 +138,13 @@ jobs:
     if: ${{ always() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env:
+      # API rate limits: set these repository variables to change them without a code change (empty = the test defaults in release.sh).
+      RATE_LIMIT_MODE: ${{ vars.RATE_LIMIT_MODE }}
+      RATE_LIMIT_IP: ${{ vars.RATE_LIMIT_IP }}
+      RATE_LIMIT_TENANT: ${{ vars.RATE_LIMIT_TENANT }}
+      RATE_LIMIT_USER_WRITES: ${{ vars.RATE_LIMIT_USER_WRITES }}
+      RATE_LIMIT_USER_READS: ${{ vars.RATE_LIMIT_USER_READS }}
     steps:
       - uses: actions/checkout@v5
 
