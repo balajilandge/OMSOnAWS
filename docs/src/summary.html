@@ -192,6 +192,15 @@
   <tr><td>Model</td><td><b>Simulated</b> by default (rules and the FAQ; nothing leaves AWS). <b>Bedrock</b> (Claude through the Converse API with tool use) is switched on with the stack parameters <code>ChatProvider</code> and <code>ChatModelId</code>, once model access is enabled in the account.</td></tr>
 </table>
 
+<h3>API rate limiting</h3>
+<p>Every API call is counted against three limits by one middleware shared by the six services. Over a limit the caller gets <b>429 Too Many Requests</b> with a <code>Retry-After</code> header.</p>
+<ul>
+  <li><b>Limits (test value, planned value):</b> per caller IP 30/min (100); per tenant 20/min (100); per signed-in user 3/min for writes (10) and 10/min for reads (120).</li>
+  <li><b>Order:</b> IP, tenant, then user. A rejected request stops at the first limit it breaks. Health checks, Swagger, event consumers and batch jobs are not counted.</li>
+  <li><b>Counters:</b> one DynamoDB item per key per minute, shared by every service and Lambda copy, reached from the VPC through an interface endpoint. Fixed one-minute windows. If DynamoDB is unreachable the request is allowed.</li>
+  <li><b>Rollout:</b> <code>RateLimitMode</code> is <code>Log</code> first (counted and logged, never blocked), then <code>Enforce</code>. All limits are stack parameters.</li>
+</ul>
+
 <h3>Tracing (AWS X-Ray)</h3>
 <p>The services use <b>OpenTelemetry</b>, because AWS moved the X-Ray SDKs to maintenance mode in February 2026, with end of support in February 2027. The traces go to X-Ray.</p>
 <ul>
@@ -336,7 +345,7 @@
   <li><b>Cost:</b>
     <ul>
       <li>RDS (db.t3.micro, Express) is the main fixed cost once free-tier hours run out.</li>
-      <li>The SQS VPC endpoint adds about $7 a month.</li>
+      <li>The SQS VPC endpoint adds about $7 a month, and so does the DynamoDB one used by the rate limits.</li>
       <li>Fargate is about $2 a month and Secrets Manager about $3.</li>
     </ul>
   </li>

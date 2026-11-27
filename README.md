@@ -94,6 +94,24 @@ A chat assistant in the customer portal answers questions about the customer's o
 - **Handoff.** "Talk to a person" raises a request with the recent conversation attached; staff see it under **Chat requests** in the back office.
 - **FAQ.** The answers are per tenant (`Knowledge` in `Safety.cs`) and sit in the model prompt. A Bedrock Knowledge Base over real fund documents can replace them later.
 
+### API rate limiting
+
+Every API call is counted against three limits, in one middleware shared by all six services (`api/Oms.Core/RateLimiting`, `RateLimitMiddleware` in `ServiceDefaults.cs`). Over a limit, the request gets **429 Too Many Requests** with a `Retry-After` header and an `X-RateLimit-Scope` header (`ip`, `tenant`, `user-write` or `user-read`). The portals show "Too many requests. Please try again in N seconds."
+
+| Limit | Counted for | Test value | Planned value |
+|---|---|---|---|
+| IP | the caller's address, every request (including sign-in and register) | 30/min | 100/min |
+| Tenant | all requests of one tenant (ALC or ARC), all its users together | 20/min | 100/min |
+| User, writes | a signed-in user's POST, PUT, PATCH, DELETE | 3/min | 10/min |
+| User, reads | a signed-in user's GET | 10/min | 120/min |
+
+- **Order of checks:** IP, then tenant, then user. A rejected request stops at the first limit it breaks, so a flood from one address cannot use up other callers' allowance. Not counted: health checks, Swagger, internal event calls, `OPTIONS`, the SQS consumers and the batch jobs.
+- **Shared counters:** one DynamoDB item per key per minute (`omsonaws-ratelimit`, atomic increment, time-to-live of 2 minutes), so the count is exact across every service and Lambda copy. It is a fixed one-minute window: a caller can send up to twice the limit across a window boundary. The four Lambdas in the VPC reach the table through a DynamoDB interface endpoint (about $7/month). If DynamoDB cannot be reached the request is allowed and a warning is logged.
+- **Caller address:** CloudFront and API Gateway each append an address to `X-Forwarded-For`, so the caller is the second entry from the right (`RateLimit__ForwardedHops=2`). Entries to the left are supplied by the client and ignored. The Chat service passes the customer's address on to the lookups it makes, so they count against that customer.
+- **Settings (stack parameters):** `RateLimitMode` (`Off`, `Log`, `Enforce`), `RateLimitIpPerMinute`, `RateLimitTenantPerMinute`, `RateLimitUserWritesPerMinute`, `RateLimitUserReadsPerMinute`. The default mode is `Log`: requests over a limit are logged (`Rate limit ... exceeded ... log only, allowed`) but not blocked. Change the default to `Enforce` in `infra/gen_stack.py` to start blocking, and raise the limits to the planned values when testing is done.
+- **Unchanged:** the chat's own 30 messages per 10 minutes and the sign-in code limits still apply, and API Gateway's own throttle (50 requests/second) is still the outer guard.
+- **Locally:** off unless `RateLimit__Mode=Enforce` (or `Log`) is set. The counters are then in memory.
+
 ### Tracing (AWS X-Ray)
 
 Every microservice, event consumer and batch job is traced with **OpenTelemetry**, and the traces are sent to **AWS X-Ray**. AWS put the X-Ray SDKs in maintenance mode in February 2026 (end of support February 2027) and recommends OpenTelemetry for new instrumentation.
@@ -229,6 +247,7 @@ They are scheduled by EventBridge Scheduler: deposits and withdrawals every 30 m
 ### Cost (sample traffic)
 - **Chatbot:** Amazon Bedrock is pay-per-token and is only used when `ChatProvider=Bedrock` (the default is the simulated model). The Chat Lambda and DynamoDB stay within the free tier.
 - **X-Ray:** the free tier covers 100,000 traces a month. The X-Ray VPC endpoint is about $7/month.
+- **Rate limiting:** the DynamoDB VPC endpoint is about $7/month. The counter writes (three per request at most) cost a few dollars per million requests.
 - **Free tier:** Lambda, API Gateway, SQS, CloudFront (6 distributions), S3, ECR and EventBridge Scheduler stay within it.
 - **RDS** `db.t3.micro` SQL Server Express: covered by the free tier or free-plan credits. It is the only always-on database, shared by the 4 service databases.
 - **SQS interface endpoint:** about $7/month (one AZ). It is what lets the Lambdas reach SQS without a NAT gateway.

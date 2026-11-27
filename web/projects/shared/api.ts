@@ -137,7 +137,11 @@ export function errorMessage(err: unknown): string {
     if (err.status === 0) return 'Cannot reach the API. Is it running?';
     const body = err.error;
     if (body?.errors) return Object.values(body.errors as Record<string, string[]>).flat().join(' ');
-    if (body?.title) return body.title;
+    if (body?.title) return body.title;   // includes the rate-limit message: "Too many requests. Please try again in N seconds."
+    if (err.status === 429) {
+      const wait = Number(err.headers?.get('Retry-After'));
+      return wait > 0 ? `Too many requests. Please try again in ${wait} seconds.` : 'Too many requests. Please wait a moment and try again.';
+    }
     if (err.status === 502 || err.status === 503 || err.status === 504) return 'The service is starting up. Please retry in a moment.';
     return `${err.status} ${err.statusText}`;
   }

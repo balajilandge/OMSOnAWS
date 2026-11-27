@@ -52,7 +52,7 @@ public interface IChatTools
     Task<string> RunAsync(string tool, CancellationToken ct);
 }
 
-public sealed class HttpChatTools(HttpClient http, IOptions<ChatOptions> options, IHttpContextAccessor context, ITenantContext tenant) : IChatTools
+public sealed class HttpChatTools(HttpClient http, IOptions<ChatOptions> options, IHttpContextAccessor context, ITenantContext tenant, Oms.Core.RateLimiting.RateLimitOptions rateLimit) : IChatTools
 {
     public async Task<string> RunAsync(string tool, CancellationToken ct)
     {
@@ -63,6 +63,10 @@ public sealed class HttpChatTools(HttpClient http, IOptions<ChatOptions> options
         using var message = new HttpRequestMessage(HttpMethod.Get, baseUrl.TrimEnd('/') + route.Path);
         message.Headers.TryAddWithoutValidation("Authorization", request.Headers.Authorization.ToString());   // the customer's own token
         message.Headers.TryAddWithoutValidation(Tenants.Header, tenant.Tenant);
+        // The lookup is the customer's own request: pass on their address so the rate limits count it against them,
+        // not against this function's shared outbound address.
+        message.Headers.TryAddWithoutValidation("X-Forwarded-For", Oms.Core.RateLimiting.RateLimiter.ClientIp(
+            request.Headers["X-Forwarded-For"].FirstOrDefault(), context.HttpContext.Connection.RemoteIpAddress?.ToString(), rateLimit.ForwardedHops));
         using var response = await http.SendAsync(message, ct);
         var body = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)

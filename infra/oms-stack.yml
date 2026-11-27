@@ -49,6 +49,29 @@ Parameters:
     Type: String
     Default: ENABLED
     AllowedValues: [ENABLED, DISABLED]
+  RateLimitMode:
+    Type: String
+    Default: Log
+    AllowedValues: [Off, Log, Enforce]
+    Description: >-
+      API rate limits. Off = not counted. Log = counted and logged, never blocked (first rollout and checks).
+      Enforce = requests over a limit get 429 Too Many Requests.
+  RateLimitIpPerMinute:
+    Type: Number
+    Default: 30
+    Description: Requests per minute from one caller IP. TEST value; planned 100.
+  RateLimitTenantPerMinute:
+    Type: Number
+    Default: 20
+    Description: Requests per minute for one tenant, all its users together. TEST value; planned 100.
+  RateLimitUserWritesPerMinute:
+    Type: Number
+    Default: 3
+    Description: Writes (POST, PUT, PATCH, DELETE) per minute for one signed-in user. TEST value; planned 10.
+  RateLimitUserReadsPerMinute:
+    Type: Number
+    Default: 10
+    Description: Reads (GET) per minute for one signed-in user. TEST value; planned 120.
 
 Resources:
   # =====================================================================================
@@ -187,6 +210,43 @@ Resources:
       SubnetIds: [!Select [0, !Ref SubnetIds]]
       SecurityGroupIds: [!Ref EndpointSecurityGroup]
       PrivateDnsEnabled: true
+
+  # DynamoDB for the rate-limit counters. The Lambdas in the VPC reach it through this interface endpoint (private DNS is
+  # not available for DynamoDB, so they are given the endpoint's own DNS name: RateLimit__Endpoint).
+  DynamoDbEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Interface
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.dynamodb
+      VpcId: !Ref VpcId
+      SubnetIds: [!Select [0, !Ref SubnetIds]]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      PrivateDnsEnabled: false
+
+  # =====================================================================================
+  # API rate limits: one counter item per IP / tenant / user per minute, shared by every service and Lambda copy
+  # =====================================================================================
+  RateLimitTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${AWS::StackName}-ratelimit
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: PK, AttributeType: S }
+      KeySchema:
+        - { AttributeName: PK, KeyType: HASH }
+      TimeToLiveSpecification: { AttributeName: ExpiresAt, Enabled: true }
+      SSESpecification: { SSEEnabled: true }
+
+  RateLimitPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Lets the API Lambdas count requests in the rate-limit table.
+      Roles: [!Ref LambdaRole, !Ref NotifyRole, !Ref ChatRole]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - { Effect: Allow, Action: dynamodb:UpdateItem, Resource: !GetAtt RateLimitTable.Arn }
 
   # =====================================================================================
   # Tracing (AWS X-Ray): sample every request in this internal environment; one trace group per tenant
@@ -390,6 +450,15 @@ Resources:
           Messaging__Queues__orders: !Ref OrdersEventsQueue
           Messaging__Queues__notify: !Ref NotifyEventsQueue
           Mfa__ExposeCodeInResponse: !Ref SmsTestMode   # test environments only (simulated SMS)
+          RateLimit__Mode: !Ref RateLimitMode
+          RateLimit__Store: DynamoDb
+          RateLimit__Table: !Ref RateLimitTable
+          RateLimit__IpPerMinute: !Ref RateLimitIpPerMinute
+          RateLimit__TenantPerMinute: !Ref RateLimitTenantPerMinute
+          RateLimit__UserWritesPerMinute: !Ref RateLimitUserWritesPerMinute
+          RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
+          RateLimit__ForwardedHops: '2'   # CloudFront + API Gateway each append an address to X-Forwarded-For
+          RateLimit__Endpoint: !Sub ['https://${Dns}', { Dns: !Select [1, !Split [':', !Select [0, !GetAtt DynamoDbEndpoint.DnsEntries]]] }]
           # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
           ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
           Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
@@ -494,6 +563,15 @@ Resources:
           Messaging__Queues__cash: !Ref CashEventsQueue
           Messaging__Queues__orders: !Ref OrdersEventsQueue
           Messaging__Queues__notify: !Ref NotifyEventsQueue
+          RateLimit__Mode: !Ref RateLimitMode
+          RateLimit__Store: DynamoDb
+          RateLimit__Table: !Ref RateLimitTable
+          RateLimit__IpPerMinute: !Ref RateLimitIpPerMinute
+          RateLimit__TenantPerMinute: !Ref RateLimitTenantPerMinute
+          RateLimit__UserWritesPerMinute: !Ref RateLimitUserWritesPerMinute
+          RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
+          RateLimit__ForwardedHops: '2'   # CloudFront + API Gateway each append an address to X-Forwarded-For
+          RateLimit__Endpoint: !Sub ['https://${Dns}', { Dns: !Select [1, !Split [':', !Select [0, !GetAtt DynamoDbEndpoint.DnsEntries]]] }]
           # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
           ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
           Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
@@ -597,6 +675,15 @@ Resources:
           Messaging__Queues__cash: !Ref CashEventsQueue
           Messaging__Queues__orders: !Ref OrdersEventsQueue
           Messaging__Queues__notify: !Ref NotifyEventsQueue
+          RateLimit__Mode: !Ref RateLimitMode
+          RateLimit__Store: DynamoDb
+          RateLimit__Table: !Ref RateLimitTable
+          RateLimit__IpPerMinute: !Ref RateLimitIpPerMinute
+          RateLimit__TenantPerMinute: !Ref RateLimitTenantPerMinute
+          RateLimit__UserWritesPerMinute: !Ref RateLimitUserWritesPerMinute
+          RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
+          RateLimit__ForwardedHops: '2'   # CloudFront + API Gateway each append an address to X-Forwarded-For
+          RateLimit__Endpoint: !Sub ['https://${Dns}', { Dns: !Select [1, !Split [':', !Select [0, !GetAtt DynamoDbEndpoint.DnsEntries]]] }]
           # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
           ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
           Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
@@ -700,6 +787,15 @@ Resources:
           Messaging__Queues__cash: !Ref CashEventsQueue
           Messaging__Queues__orders: !Ref OrdersEventsQueue
           Messaging__Queues__notify: !Ref NotifyEventsQueue
+          RateLimit__Mode: !Ref RateLimitMode
+          RateLimit__Store: DynamoDb
+          RateLimit__Table: !Ref RateLimitTable
+          RateLimit__IpPerMinute: !Ref RateLimitIpPerMinute
+          RateLimit__TenantPerMinute: !Ref RateLimitTenantPerMinute
+          RateLimit__UserWritesPerMinute: !Ref RateLimitUserWritesPerMinute
+          RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
+          RateLimit__ForwardedHops: '2'   # CloudFront + API Gateway each append an address to X-Forwarded-For
+          RateLimit__Endpoint: !Sub ['https://${Dns}', { Dns: !Select [1, !Split [':', !Select [0, !GetAtt DynamoDbEndpoint.DnsEntries]]] }]
           # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
           ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
           Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
@@ -843,6 +939,14 @@ Resources:
           Messaging__Transport: Sqs
           Notify__Store: DynamoDb
           Notify__Table: !Ref NotifyTable
+          RateLimit__Mode: !Ref RateLimitMode
+          RateLimit__Store: DynamoDb
+          RateLimit__Table: !Ref RateLimitTable
+          RateLimit__IpPerMinute: !Ref RateLimitIpPerMinute
+          RateLimit__TenantPerMinute: !Ref RateLimitTenantPerMinute
+          RateLimit__UserWritesPerMinute: !Ref RateLimitUserWritesPerMinute
+          RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
+          RateLimit__ForwardedHops: "2"
           Sms__Provider: Simulated          # placeholder gateway; 'Http' = real provider adapter (not implemented yet)
           Sms__ExposeSimulatedOtp: !Ref SmsTestMode
           Sms__Http__BaseUrl: !Sub '{{resolve:secretsmanager:${SmsGatewaySecret}:SecretString:baseUrl}}'
@@ -1007,6 +1111,14 @@ Resources:
           Chat__GuardrailVersion: !GetAtt ChatGuardrailVersion.Version
           Chat__Store: DynamoDb
           Chat__Table: !Ref ChatTable
+          RateLimit__Mode: !Ref RateLimitMode
+          RateLimit__Store: DynamoDb
+          RateLimit__Table: !Ref RateLimitTable
+          RateLimit__IpPerMinute: !Ref RateLimitIpPerMinute
+          RateLimit__TenantPerMinute: !Ref RateLimitTenantPerMinute
+          RateLimit__UserWritesPerMinute: !Ref RateLimitUserWritesPerMinute
+          RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
+          RateLimit__ForwardedHops: "2"
           # The assistant's lookups call the same API as the portals, with the customer's own token.
           Chat__Services__auth: !Sub 'https://${ServicesApi}.execute-api.${AWS::Region}.amazonaws.com'
           Chat__Services__kyc: !Sub 'https://${ServicesApi}.execute-api.${AWS::Region}.amazonaws.com'

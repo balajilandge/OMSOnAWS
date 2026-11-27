@@ -22,6 +22,7 @@ using Oms.Core.Data;
 using Oms.Core.Domain;
 using Oms.Core.Messaging;
 using Oms.Core.Observability;
+using Oms.Core.RateLimiting;
 using OpenTelemetry.Trace;
 using Oms.Core.Tenancy;
 using Swashbuckle.AspNetCore.SwaggerGen;
@@ -86,6 +87,7 @@ public static class ServiceDefaultsExtensions
         var config = builder.Configuration;
         builder.Services.AddAWSLambdaHosting(LambdaEventSource.HttpApi);
         builder.Services.AddOmsTenancy();
+        builder.Services.AddOmsRateLimiting(config);   // per IP, per tenant, per user (see RateLimitMiddleware)
         if (!OnLambda) builder.Services.AddHostedService<PeriodicTaskRunner>();
 
         // Distributed tracing to AWS X-Ray (OpenTelemetry): requests, SQL, SQS/DynamoDB calls, HTTP calls, events.
@@ -186,6 +188,7 @@ public static class ServiceDefaultsExtensions
 
         app.UseAuthentication();
         app.Use(TenantMiddleware);
+        app.Use(RateLimitMiddleware);   // after the tenant and the sign-in token are known, before authorization
         app.UseAuthorization();
         app.MapControllers();
 
@@ -248,6 +251,46 @@ public static class ServiceDefaultsExtensions
                     .LogWarning(ex, "Outbox dispatch failed; the sweeper will retry");
             }
         }
+    }
+
+    /// <summary>
+    /// Rate limits: per caller IP, per tenant and per signed-in user (writes and reads counted separately). Over a limit the
+    /// request gets 429 with Retry-After; in Log mode it is only logged. Health, Swagger and internal calls are not counted.
+    /// </summary>
+    private static async Task RateLimitMiddleware(HttpContext ctx, RequestDelegate next)
+    {
+        var limiter = ctx.RequestServices.GetRequiredService<RateLimiter>();
+        var path = ctx.Request.Path.Value ?? "";
+        var method = ctx.Request.Method;
+        if (!limiter.Options.Enabled || HttpMethods.IsOptions(method) || path.EndsWith("/health", StringComparison.OrdinalIgnoreCase)
+            || path.Contains("/swagger", StringComparison.OrdinalIgnoreCase) || path.Contains("/internal/", StringComparison.OrdinalIgnoreCase))
+        {
+            await next(ctx);
+            return;
+        }
+
+        var ip = RateLimiter.ClientIp(ctx.Request.Headers["X-Forwarded-For"].FirstOrDefault(), ctx.Connection.RemoteIpAddress?.ToString(), limiter.Options.ForwardedHops);
+        var tenant = ctx.RequestServices.GetRequiredService<TenantContext>().Tenant;
+        var user = ctx.User.FindFirst(OmsClaims.UserId)?.Value;
+        var write = !(HttpMethods.IsGet(method) || HttpMethods.IsHead(method));
+
+        var decision = await limiter.CheckAsync(ip, tenant, user, write, DateTimeOffset.UtcNow, ctx.RequestAborted);
+        if (decision.Exceeded)
+        {
+            System.Diagnostics.Activity.Current?.SetTag("oms.rate_limited", decision.Scope);
+            ctx.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Oms.RateLimit").LogWarning(
+                "Rate limit {Scope} ({Limit}/min) exceeded by {Ip} tenant {Tenant} user {User} on {Method} {Path}; {Action}",
+                decision.Scope, decision.Limit, ip, tenant, user, method, path, limiter.Options.Enforce ? "rejected" : "log only, allowed");
+            if (limiter.Options.Enforce)
+            {
+                ctx.Response.Headers["Retry-After"] = decision.RetryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                ctx.Response.Headers["X-RateLimit-Scope"] = decision.Scope;
+                await Problem(ctx, StatusCodes.Status429TooManyRequests,
+                    $"Too many requests. Please try again in {decision.RetryAfterSeconds} seconds.");
+                return;
+            }
+        }
+        await next(ctx);
     }
 
     private static Task Problem(HttpContext ctx, int status, string title)
