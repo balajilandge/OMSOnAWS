@@ -194,8 +194,18 @@ public static class ServiceDefaultsExtensions
 
         var release = Environment.GetEnvironmentVariable("OMS_RELEASE") ?? "local";
         var tenants = Tenants.All.Select(t => t.Code).ToArray();
-        app.MapGet($"/api/{service}/health", () => Results.Ok(new { service, status = "ok", release, tenants, time = DateTime.UtcNow }))
-            .ExcludeFromDescription();
+        // "caller" echoes back how the request reached this service (the caller's own address and headers), to check rate-limit IP detection.
+        app.MapGet($"/api/{service}/health", (HttpContext ctx, RateLimitOptions rateLimit) => Results.Ok(new
+        {
+            service, status = "ok", release, tenants, time = DateTime.UtcNow,
+            caller = new
+            {
+                ip = RateLimiter.ClientIp(ctx.Request.Headers["X-Forwarded-For"].FirstOrDefault(), ctx.Connection.RemoteIpAddress?.ToString(), rateLimit.ForwardedHops),
+                forwardedFor = ctx.Request.Headers["X-Forwarded-For"].ToString(),
+                connection = ctx.Connection.RemoteIpAddress?.ToString(),
+                hops = rateLimit.ForwardedHops,
+            },
+        })).ExcludeFromDescription();
 
         // Local development: other services POST events here (on AWS they arrive through this service's SQS queue).
         if (HttpTransport(app.Configuration))
