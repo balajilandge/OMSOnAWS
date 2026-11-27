@@ -45,7 +45,7 @@
   <div class="meta">
     <div>Repository<b>balajilandge/OMSOnAWS</b></div>
     <div>Environment<b>Internal (AWS us-east-1)</b></div>
-    <div>Live release<b>3759e16feab9</b></div>
+    <div>Live release<b>fc351cb6511c</b></div>
     <div>Status as of<b>26 Nov 2026</b></div>
   </div>
 </div>
@@ -63,7 +63,7 @@
 </ul>
 <p>GitHub Actions builds and deploys every package with no stored AWS keys (OIDC). Every release is versioned by commit and rolls back automatically when its smoke test fails.</p>
 <div class="callout">
-  <b>Where it stands:</b> release <code>5ed6468ad910</code> is live for both tenants, with the order saga, SMS notifications, sign-in MFA, X-Ray tracing and the customer chatbot.
+  <b>Where it stands:</b> release <code>fc351cb6511c</code> is live for both tenants, with the order saga, SMS notifications, sign-in MFA, X-Ray tracing and the customer chatbot.
   <ul>
     <li>The release passed its smoke test for both tenants.</li>
     <li>The order saga passed all local tests: buy, sell, cancel, a timeout re-send, giving up after the retries, and compensation when the debit fails.</li>
@@ -272,6 +272,7 @@
   <tr><td>fe4c7cd8021f</td><td>SMS notifications and sign-in MFA</td><td class="ok">Live; sign-in and registration codes checked on AWS for both tenants</td></tr>
   <tr><td>5ed6468ad910</td><td>X-Ray tracing (OpenTelemetry)</td><td class="ok">Live; smoke test and MFA checks passed for both tenants</td></tr>
   <tr><td>3759e16feab9</td><td>Customer chatbot (Chat service, simulated model)</td><td class="ok">Live; chat checks passed on AWS for both tenants (lookups through API Gateway, FAQ, advice refusal, masking, handoff, isolation)</td></tr>
+  <tr><td>fc351cb6511c</td><td>X-Ray keeps meaningful traces only</td><td class="ok">Live; chat and MFA checks passed on AWS for both tenants (trace filter not yet confirmed in the X-Ray console)</td></tr>
 </table>
 
 <h2>8. Testing done</h2>
