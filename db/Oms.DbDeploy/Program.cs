@@ -44,9 +44,10 @@ try
 catch (Exception ex)
 {
     Console.Error.WriteLine($"DATABASE DEPLOYMENT FAILED: {ex.Message}");
+    Exit(1);
     return 1;
 }
-if (verifyOnly) return 0;
+if (verifyOnly) { Exit(0); return 0; }
 
 foreach (var tenant in Tenants.All)
 {
@@ -62,7 +63,17 @@ foreach (var tenant in Tenants.All)
     }.Where(x => x is not null).ToList();
     Console.WriteLine($"Reference data {tenant.Code} ({tenant.Name}): {(added.Count == 0 ? "already present" : "added " + string.Join("; ", added))}");
 }
+Exit(0);
 return 0;
+
+// DacFx leaves a non-background thread running in the container, which keeps the process (and the ECS task) alive for
+// about 25 minutes after the work is done. Exit explicitly, once the output is flushed.
+static void Exit(int code)
+{
+    Console.Out.Flush();
+    Console.Error.Flush();
+    Environment.Exit(code);
+}
 
 static class Deploy
 {
