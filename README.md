@@ -245,7 +245,7 @@ Runs on every push to `main` that touches app code or infra.
 | Stage | What happens |
 |---|---|
 | **Build** | 4 Lambda zips, 3 Angular builds, 4 DACPACs (one per service database), and 2 container images. Stored immutably under the release id (first 12 chars of the commit SHA): `s3://omsonaws-artifacts-<acct>/releases/<id>/` and ECR tag `<id>`. The manifest is written last. |
-| **DB** | Manual RDS snapshot (`omsonaws-predeploy-*`, newest 3 kept). Then the stack is updated with only the new DB package, and the `db-deploy` ECS task publishes the 4 DACPACs, logs the change script it applies, ensures the service logins and checks that the EF model matches the schema. If it fails, the pipeline stops and the apps stay on the old release. |
+| **DB** | Manual RDS snapshot (`omsonaws-predeploy-*`, newest 3 kept). Then the stack is updated with only the new DB package, and the `db-deploy` ECS task (2 vCPU, 4 GB; the schema compare is CPU-heavy, about 5 minutes per database on 0.5 vCPU) publishes the 4 DACPACs in parallel, logs the change script it applies, ensures the service logins and checks that the EF model matches the schema. If it fails, the pipeline stops and the apps stay on the old release. |
 | **Apps** | The stack is updated with `ReleaseId=<id>`: the 11 Lambdas (6 API, 5 events) and 3 job task definitions switch together. |
 | **Portals** | The 3 builds sync to their buckets with a `config.<tenant>.json` per tenant; all 6 distributions are invalidated. |
 | **Smoke test** | For each tenant: every portal serves this release and that tenant's config, every service's `/health` reports the release, and the tenant sees only its own funds from its database. |

@@ -30,7 +30,8 @@ Deploy.NameSuffix = config["Database:NameSuffix"] ?? "";   // test runs only: de
 
 try
 {
-    foreach (var service in Deploy.Services)
+    // The four databases are independent, so they are deployed at the same time (each publish is CPU-heavy in DacFx).
+    await Task.WhenAll(Deploy.Services.Select(service => Task.Run(async () =>
     {
         if (!verifyOnly)
         {
@@ -39,7 +40,7 @@ try
             await Deploy.EnsureServiceLoginAsync(config, service);
         }
         await Verify.ModelMatchesSchemaAsync(config, service);
-    }
+    })));
 }
 catch (Exception ex)
 {

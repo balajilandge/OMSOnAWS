@@ -731,8 +731,8 @@ w(f"""
       Family: !Sub ${{AWS::StackName}}-db-deploy
       RequiresCompatibilities: [FARGATE]
       NetworkMode: awsvpc
-      Cpu: '512'
-      Memory: '1024'   # DacFx loads the schema model; the old EF runner fitted in 512
+      Cpu: '2048'
+      Memory: '4096'   # DacFx loads the schema model and is CPU-heavy: on 0.5 vCPU each publish took about 5 minutes
       RuntimePlatform: {{ OperatingSystemFamily: LINUX, CpuArchitecture: X86_64 }}
       ExecutionRoleArn: !GetAtt TaskExecutionRole.Arn
       ContainerDefinitions:
