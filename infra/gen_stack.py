@@ -124,8 +124,13 @@ Parameters:
     Type: Number
     Default: 10
     Description: Reads (GET) per minute for one signed-in user. TEST value; planned 120.
+  AlarmEmail:
+    Type: String
+    Default: ''
+    Description: Address that receives alarm notifications (it must confirm the subscription email). Leave empty for no subscriber.
 
 Conditions:
+  HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, '']]
   WafBlocks: !Equals [!Ref WafMode, Block]
   BastionOn: !Equals [!Ref BastionState, Enabled]
 
@@ -370,10 +375,10 @@ w("""
       DBInstanceClass: !Ref DbInstanceClass
       AllocatedStorage: '20'
       StorageType: gp2
-      MultiAZ: false
+      MultiAZ: false                   # SQL Server Express does not support Multi-AZ (needs Standard edition)
       PubliclyAccessible: false
-      BackupRetentionPeriod: 1
-      DeletionProtection: false
+      BackupRetentionPeriod: 7         # point-in-time restore for a week
+      DeletionProtection: true         # the instance cannot be deleted by accident (turn off first to delete the stack)
       DBSubnetGroupName: !Ref DbSubnetGroup
       VPCSecurityGroups: [!Ref DbSecurityGroup]
       MasterUsername: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:username}}'
@@ -892,7 +897,131 @@ for app, App, adesc in APPS:
             OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader
 """)
 
+w("""
+  # =====================================================================================
+  # Alarms: one notification topic; alarms for failing Lambdas, dead-letter queues, API 5xx and database health
+  # =====================================================================================
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub ${AWS::StackName}-alerts
+      DisplayName: OMS alarms
+  AlertsSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlarmEmail
+    Properties:
+      TopicArn: !Ref AlertsTopic
+      Protocol: email
+      Endpoint: !Ref AlarmEmail
+
+  ApiServerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-api-5xx
+      AlarmDescription: The API returned five or more 5xx responses in 5 minutes.
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
+      Dimensions: [{ Name: ApiId, Value: !Ref ServicesApi }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+      OKActions: [!Ref AlertsTopic]
+
+  DbFreeMemoryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-db-low-memory
+      AlarmDescription: Database free memory under 40 MB for 15 minutes (consider a larger instance class).
+      Namespace: AWS/RDS
+      MetricName: FreeableMemory
+      Dimensions: [{ Name: DBInstanceIdentifier, Value: !Ref Database }]
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 41943040
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlertsTopic]
+      OKActions: [!Ref AlertsTopic]
+  DbCpuAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-db-high-cpu
+      AlarmDescription: Database CPU above 85% for 15 minutes.
+      Namespace: AWS/RDS
+      MetricName: CPUUtilization
+      Dimensions: [{ Name: DBInstanceIdentifier, Value: !Ref Database }]
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 85
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+      OKActions: [!Ref AlertsTopic]
+  DbFreeStorageAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-db-low-storage
+      AlarmDescription: Database free storage under 4 GB (of 20 GB).
+      Namespace: AWS/RDS
+      MetricName: FreeStorageSpace
+      Dimensions: [{ Name: DBInstanceIdentifier, Value: !Ref Database }]
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 4294967296
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlertsTopic]
+      OKActions: [!Ref AlertsTopic]
+""")
+
+LAMBDAS = [(f"{Name}Function", f"{svc}") for svc, Name, _ in SERVICES] + [(f"{Name}EventsFunction", f"{svc}-events") for svc, Name, _ in SERVICES] + [("NotifyFunction", "notify"), ("NotifyEventsFunction", "notify-events"), ("ChatFunction", "chat")]
+for fn, label in LAMBDAS:
+    w(f"""  {fn}ErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${{AWS::StackName}}-{label}-errors
+      AlarmDescription: The {label} Lambda reported errors in the last 5 minutes.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{{ Name: FunctionName, Value: !Ref {fn} }}]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+""")
+for svc, Name, _ in QUEUE_SERVICES:
+    w(f"""  {Name}DlqAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${{AWS::StackName}}-{svc}-dead-letters
+      AlarmDescription: Messages are in the {svc} dead-letter queue (events that failed 5 times). Inspect and redrive.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions: [{{ Name: QueueName, Value: !GetAtt {Name}EventsDlq.QueueName }}]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+""")
+
 w("\nOutputs:\n")
+w("""  AlertsTopicArn:
+    Description: SNS topic that receives the alarms
+    Value: !Ref AlertsTopic
+""")
 for t, T, CODE, tname in TENANTS:
     for app, App, _ in APPS:
         d = dist_logical((t, T, CODE, tname), (app, App))

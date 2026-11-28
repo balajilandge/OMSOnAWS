@@ -273,6 +273,12 @@ They are scheduled by EventBridge Scheduler: deposits and withdrawals every 30 m
 | `omsonaws/sms-gateway` | External SMS gateway URL and API key: a **placeholder** until a provider is chosen |
 | `omsonaws/backoffice-admin-{alc,arc}` | Each tenant's first back-office login (`admin@alc.local`, `admin@arc.local`), created by `db-deploy`. Read the password in the Secrets Manager console |
 
+### Alarms and database durability
+- **Alarms (20), all notifying the SNS topic `omsonaws-alerts`:** each of the 11 Lambdas (3+ errors in 5 minutes), each of the 5 dead-letter queues (any message), the API (5+ 5xx responses in 5 minutes), and the database (free memory under 40 MB for 15 minutes, CPU above 85% for 15 minutes, free storage under 4 GB). The alarms cost about $0.10 each per month.
+- **Who gets the emails:** set the repository variable `ALARM_EMAIL` and redeploy; the address must click the confirmation link AWS sends. With it empty the alarms still exist (visible in CloudWatch) but nobody is emailed.
+- **Database durability:** 7 days of automated backups (point-in-time restore), deletion protection on, a final snapshot if the stack is ever deleted, and a manual snapshot before every deploy. To delete the stack on purpose, switch deletion protection off first.
+- **Not covered:** RDS Multi-AZ. SQL Server Express does not support it; automatic failover needs Standard edition (roughly double the cost), which is a production decision.
+
 ### Monitoring events
 - **Dead-letter queues.** Messages that keep failing land in `omsonaws-<service>-events-dlq`; the stack outputs `<Service>EventsDlqUrl`. Check the `/aws/lambda/omsonaws-<service>-events` logs, fix the problem, then redrive the messages from the SQS console.
 - **Unsent events.** Rows that could not be sent stay in each database's `OutboxMessages` table with `SentAt` empty, and the sweeper retries them.

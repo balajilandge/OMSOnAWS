@@ -147,6 +147,7 @@ jobs:
       WAF_MODE: ${{ vars.WAF_MODE }}                      # Count (default) or Block
       WAF_SIGNIN_PER_MINUTE: ${{ vars.WAF_SIGNIN_PER_MINUTE }}
       BASTION_STATE: ${{ vars.BASTION_STATE }}            # Enabled (default) or Disabled
+      ALARM_EMAIL: ${{ vars.ALARM_EMAIL }}                # who receives alarm emails (optional)
     steps:
       - uses: actions/checkout@v5
 

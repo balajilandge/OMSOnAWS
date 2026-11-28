@@ -344,8 +344,8 @@
   <li><b>Hardening:</b>
     <ul>
       <li>custom domains per tenant (e.g. alc.… / arc.…) with ACM certificates, and WAF on CloudFront;</li>
-      <li>private subnets for Fargate, Multi-AZ RDS, and a separate RDS instance for busy services;</li>
-      <li>alarms on the dead-letter queues.</li>
+      <li>private subnets for Fargate, Multi-AZ RDS (needs SQL Server Standard edition), and a separate RDS instance for busy services;</li>
+      <li>alarms for stuck order sagas and failed batch jobs (the other alarms are in place).</li>
     </ul>
   </li>
   <li><b>Cost:</b>
