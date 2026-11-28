@@ -255,6 +255,16 @@ Runs on every push to `main` that touches app code or infra.
 
 ![Deployment sequence](docs/deployment-sequence.png)
 
+### Build and tear down the whole environment (two scripts)
+Both live in [`infra/ops`](infra/ops) (deliberately not in `infra/scripts`, so editing them never starts a deploy). Run them from Git Bash after `aws login --region us-east-1`; both refuse to run against any account other than the OMS one, and both accept `--dry-run`.
+
+| Script | What it does |
+|---|---|
+| `bash infra/ops/build-aws-infra.sh` | Makes sure the GitHub sign-in (OIDC provider + role `GitHubActions-OMSOnAWS`) exists, deploys the `omsonaws-bootstrap` stack, starts the release pipeline (through `gh` if installed, otherwise by pushing a one-line marker commit, `infra/scripts/rebuild-marker.txt`), then waits until every portal and service reports the new release and prints the URLs. The databases are created empty and only the master data and the two back-office admin logins are seeded. Allow 30-45 minutes. |
+| `bash infra/ops/tear-down-aws-infra.sh` | Deletes everything that costs money, **data and backups included**: turns off RDS deletion protection, empties the buckets, deletes the application stack, then deletes every snapshot and retained backup, the secrets (no 30-day recovery window, so a rebuild can reuse the names), the logs, the artifacts bucket, the container images and the bootstrap stack. It finishes by listing anything still present. It asks you to type the account id and stack name; `--yes` skips that. Allow 20-40 minutes (CloudFront is slow to delete). |
+
+**Kept on purpose** (free, and needed to build again): the IAM OIDC provider `token.actions.githubusercontent.com`, the role `GitHubActions-OMSOnAWS` and the account's default VPC. The GitHub repository variable `AWS_ROLE_ARN` stays valid. After a rebuild the URLs, secrets and back-office passwords are new, and any `ALARM_EMAIL` subscription must be confirmed again.
+
 ### Rollback
 - **Code and portals**: *Actions → Deploy to AWS → Run workflow* with `release` set to an earlier release id. This skips the build and the DB step. Releases are kept for 180 days; images for the last 30 releases.
 - **Releases from before the database split** (single `AlphaOms` database, no tenants) can no longer be rolled back to: the old `AlphaOms` and `OmsDb` databases and the stack's legacy settings were removed on 2026-11-28 (the snapshot `omsonaws-cleanup-202611281303` was taken first). Rolling back to any release since the split still works.

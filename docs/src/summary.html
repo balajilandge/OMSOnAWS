@@ -261,6 +261,9 @@
   <tr><td>7</td><td>Rollback (on failure)</td><td>The previous release is redeployed and smoke-tested again.</td></tr>
 </table>
 
+<h2>6a. Build and tear down the whole environment</h2>
+<p>Two scripts in <code>infra/ops</code> (run from Git Bash after <code>aws login</code>; both support <code>--dry-run</code> and refuse to touch any other account). <b>build-aws-infra.sh</b> checks the GitHub sign-in (OIDC provider and role), deploys the bootstrap stack, starts the release pipeline, waits until every portal and service reports the new release, and prints the URLs; databases start empty with only master data. <b>tear-down-aws-infra.sh</b> deletes everything that bills, data and backups included (stacks, database and all snapshots, secrets without a recovery window, logs, images, buckets) and then lists anything left. Only the free GitHub sign-in and the default VPC are kept.</p>
+
 <h2>7. Rollback plan</h2>
 <table>
   <tr><th style="width:24%">Scenario</th><th>Action</th></tr>

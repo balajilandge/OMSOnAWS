@@ -133,7 +133,7 @@
   <tr><td>Fargate batch jobs</td><td>About $2 a month at the default schedules</td></tr>
   <tr><td>Lambda, API Gateway, SQS, DynamoDB, CloudFront, S3, ECR, EventBridge, X-Ray, CloudWatch Logs</td><td>Within the free tier at this volume</td></tr>
 </table>
-<p class="small">Deleting the application stack removes everything; RDS keeps a final snapshot.</p>
+<p class="small">To stop all costs, run <code>infra/ops/tear-down-aws-infra.sh</code>: it deletes both stacks, the database with every snapshot and backup, the secrets, logs, images and buckets, and keeps only the free GitHub sign-in (OIDC provider and role) and the default VPC. <code>infra/ops/build-aws-infra.sh</code> brings everything back from git with empty databases (master data only).</p>
 
 </body>
 </html>
