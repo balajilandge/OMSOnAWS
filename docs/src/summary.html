@@ -80,7 +80,7 @@
   <tr><td>3 Angular builds in separate S3 buckets</td><td>Customer Onboarding (KYC), Customer OMS and Back office: one S3 bucket each, plus one CloudFront distribution per portal per tenant (6 in total)</td></tr>
   <tr><td>Lambda microservices behind API Gateway</td><td>Auth, KYC, Cash Management and Fund Order Management on .NET 10, behind one HTTP API. Each package also runs as its SQS events consumer.</td></tr>
   <tr><td>ECS containers for batch jobs</td><td>ANB Cash Deposit, ANB Withdrawals and APX Sync on ECS Fargate, started by EventBridge Scheduler. Each run covers every tenant.</td></tr>
-  <tr><td>SQL Server database package</td><td>EF Core migrations for the 4 service databases, shipped as a container (<code>db-deploy</code>), plus an idempotent SQL script per database for review</td></tr>
+  <tr><td>SQL Server database package</td><td>The schema of the 4 service databases in SQL database projects (<code>db/sql</code>), built into DACPACs and published by the <code>db-deploy</code> container, which also sets up the service logins, checks the EF model against the schema and seeds each tenant</td></tr>
   <tr><td><b>Separate database per microservice</b> (scale independently)</td><td><code>OmsAuth</code>, <code>OmsKyc</code>, <code>OmsCash</code> and <code>OmsOrders</code>, each with its own SQL login. They share one RDS instance for now; any of them can move to its own instance by changing a connection string.</td></tr>
   <tr><td><b>Orders uses Cash through a saga</b> (balance check and debit)</td><td>Fund Orders orchestrates every cash step as commands to the Cash service (reserve, debit, credit, release), with replies, compensation, timeouts and a per-order step log.</td></tr>
   <tr><td><b>Sign-in MFA by SMS</b></td><td>Customers and back-office users enter a 6-digit code sent to their verified mobile number. Mobile numbers are verified at registration.</td></tr>
@@ -88,7 +88,7 @@
   <tr><td><b>Customer chatbot</b> (Amazon Bedrock)</td><td>A chat assistant in the customer portal: balances, orders, portfolio, KYC status and how-to answers, from the customer's own data. It never gives personal investment advice, masks personal data, and can hand over to a person. The model is simulated until Bedrock is switched on.</td></tr>
   <tr><td><b>Tracing with AWS X-Ray</b> (all microservices)</td><td>OpenTelemetry instrumentation in every service, event consumer and batch job, exported to X-Ray. A request is followed across services, SQS, SQL Server and DynamoDB, and can be filtered by tenant.</td></tr>
   <tr><td><b>SaaS multi-tenancy</b> (ALC and ARC)</td><td>A tenant id on every row, with automatic filters. The tenant comes from the portal URL and is confirmed by the login token. Each tenant has its own branding, admin and funds.</td></tr>
-  <tr><td>Rollback plan</td><td>Immutable releases, automatic rollback on a failed smoke test, manual redeploy of any earlier release, and a database snapshot before every migration</td></tr>
+  <tr><td>Rollback plan</td><td>Immutable releases, automatic rollback on a failed smoke test, manual redeploy of any earlier release, and a database snapshot before every database change</td></tr>
 </table>
 
 <h2>2. Architecture</h2>
@@ -241,7 +241,7 @@
 <table>
   <tr><th style="width:32%">Path</th><th>Contents</th></tr>
   <tr><td><code>api/Oms.Core/{Tenancy,Data,Messaging}</code></td><td>Tenant context, base DbContext (tenant filters, outbox, inbox), event contracts, dispatcher, consumer, SQS and HTTP transports</td></tr>
-  <tr><td><code>api/Oms.Core/{Auth,Kyc,Cash,Orders}</code></td><td>Each service's entities, DbContext, migrations and reference data</td></tr>
+  <tr><td><code>api/Oms.Core/{Auth,Kyc,Cash,Orders}</code></td><td>Each service's entities, DbContext and reference data (EF Core, data access only)</td></tr>
   <tr><td><code>api/Oms.ServiceDefaults</code></td><td>Shared hosting: tenant middleware, JWT, errors, health, Swagger, events-consumer mode</td></tr>
   <tr><td><code>api/Oms.{Auth,Kyc,Cash,Orders}.Api</code></td><td>Controllers and event handlers</td></tr>
   <tr><td><code>jobs/Oms.Jobs</code> · <code>db/Oms.DbDeploy</code></td><td>Batch jobs (per tenant) · database package (4 databases, logins, tenant seed data)</td></tr>
@@ -254,7 +254,7 @@
   <tr><th style="width:5%">#</th><th style="width:26%">Step</th><th>What happens</th></tr>
   <tr><td>1</td><td>Build</td><td>4 Lambda zips, 3 Angular builds, an SQL script per database and 2 images, uploaded to S3 and ECR under the release id</td></tr>
   <tr><td>2</td><td>Plan + snapshot</td><td>Checks the release exists and records what is currently deployed. Takes a manual RDS snapshot (the newest 3 are kept).</td></tr>
-  <tr><td>3</td><td>Stage + run DB package</td><td>The stack gets the new DB release only. The db-deploy task migrates the 4 databases, sets up the service logins and seeds each tenant.</td></tr>
+  <tr><td>3</td><td>Stage + run DB package</td><td>The stack gets the new DB release only. The db-deploy task publishes the 4 DACPACs (it logs the change script and refuses changes that could lose data), sets up the service logins, checks the EF model against the schema and seeds each tenant.</td></tr>
   <tr><td>4</td><td>Switch apps</td><td>All 8 Lambdas and the 3 job definitions move to the new release.</td></tr>
   <tr><td>5</td><td>Publish portals</td><td>Each build goes to its bucket with a configuration file per tenant; all 6 distributions are invalidated.</td></tr>
   <tr><td>6</td><td>Smoke test</td><td>For each tenant: every portal serves this release and that tenant's configuration, all 4 health checks pass, and the tenant sees only its own funds.</td></tr>
@@ -267,7 +267,7 @@
   <tr><td>Deploy fails after the build</td><td>Automatic: the previous release of the Lambdas, jobs and portals is redeployed.</td></tr>
   <tr><td>Problem found later</td><td>Run <i>Deploy to AWS</i> with <code>release</code> set to an earlier id. The build and DB steps are skipped.</td></tr>
   <tr><td>Back to before the database split</td><td>The stack still provides the old single-database settings, and the old <code>AlphaOms</code> database is left untouched, so earlier releases still run after a rollback.</td></tr>
-  <tr><td>Bad database migration</td><td>Migrations are forward-only (expand/contract), so the previous code keeps working on the new schema. If data must go back, restore the pre-deploy snapshot, which covers all 4 databases.</td></tr>
+  <tr><td>Bad database change</td><td>Schema changes are forward-only (expand/contract), so the previous code keeps working on the new schema. If data must go back, restore the pre-deploy snapshot, which covers all 4 databases.</td></tr>
 </table>
 
 <h3>Rollbacks so far</h3>

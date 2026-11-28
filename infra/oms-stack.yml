@@ -6,7 +6,7 @@ Description: >-
   (2) .NET Lambda microservices behind one API Gateway HTTP API: auth, kyc, cash, orders (each with its own SQL
       database and an SQS consumer Lambda; transactional outbox) notify (SMS) and chat (customer assistant, Bedrock), both outside the VPC with DynamoDB;
   (3) ECS Fargate batch jobs on EventBridge schedules (ANB cash deposit, ANB withdrawals, APX sync);
-  (4) the SQL Server database package (EF Core migrations for the four service databases) run as a one-off ECS task.
+  (4) the SQL Server database package (DACPACs built from the SQL database projects, one per service database) published by a one-off ECS task.
   All four service databases (OmsAuth, OmsKyc, OmsCash, OmsOrders) share one RDS SQL Server Express instance for now;
   each service connects with its own SQL login. No NAT gateway: an SQS interface endpoint serves the VPC.
 
@@ -1418,8 +1418,8 @@ Resources:
       Family: !Sub ${AWS::StackName}-db-deploy
       RequiresCompatibilities: [FARGATE]
       NetworkMode: awsvpc
-      Cpu: '256'
-      Memory: '512'
+      Cpu: '512'
+      Memory: '1024'   # DacFx loads the schema model; the old EF runner fitted in 512
       RuntimePlatform: { OperatingSystemFamily: LINUX, CpuArchitecture: X86_64 }
       ExecutionRoleArn: !GetAtt TaskExecutionRole.Arn
       ContainerDefinitions:
@@ -1429,7 +1429,7 @@ Resources:
           Environment:
             - { Name: DOTNET_ENVIRONMENT, Value: Production }
             - { Name: OMS_RELEASE, Value: !Ref DbReleaseId }
-            # Master login: creates the four service databases and their logins, then applies the migrations.
+            # Master login: creates the four service databases and their logins, then publishes the DACPACs.
             # Placeholder admin mobile numbers for sign-in codes (simulated SMS); change them for real SMS.
             - { Name: Seed__ALC__AdminPhone, Value: '+966500000101' }
             - { Name: Seed__ARC__AdminPhone, Value: '+966500000201' }

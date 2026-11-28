@@ -7,7 +7,7 @@ A sample investment OMS, built as a **multi-tenant SaaS** for two client firms: 
 | 1 | Angular builds (3) | **Customer Onboarding** (public KYC), **Customer portal** (public OMS), **Back office**. One build serves both tenants. | [`web/projects/`](web/projects) | S3 bucket each + one CloudFront URL per portal **per tenant** |
 | 2 | Lambda packages (6) | **Auth**, **KYC**, **Cash Management**, **Fund Order Management**, **Notifications** (SMS) and **Chat** (customer assistant) microservices (ASP.NET Core 10) | [`api/`](api) | Each package runs as 2 Lambdas: the HTTP API behind API Gateway, and the SQS events consumer. Notifications and Chat run outside the VPC and use DynamoDB. |
 | 3 | Container image | Batch jobs: **ANB Cash Deposit**, **ANB Withdrawals**, **APX Sync** (each run covers every tenant) | [`jobs/Oms.Jobs`](jobs/Oms.Jobs) | ECS Fargate tasks on EventBridge schedules |
-| 4 | Database package | EF Core migrations for the 4 service databases, plus service logins, reference data per tenant and an idempotent SQL script per database | [`db/Oms.DbDeploy`](db/Oms.DbDeploy), `api/Oms.Core/{Auth,Kyc,Cash,Orders}/Migrations` | One-off ECS task → RDS SQL Server Express |
+| 4 | Database package | 4 SQL database projects built into **DACPACs** (the schema of each service database), published by a runner that also creates the service logins, checks the EF model against the schema and seeds reference data per tenant | [`db/sql`](db/sql) (the schema), [`db/Oms.DbDeploy`](db/Oms.DbDeploy) (the runner) | One-off ECS task → RDS SQL Server Express |
 
 ```
  ALC URLs ─┐ ┌─ Onboarding  (CloudFront → S3) ─┐  X-Oms-Tenant: ALC|ARC
@@ -19,7 +19,7 @@ A sample investment OMS, built as a **multi-tenant SaaS** for two client firms: 
    Notifications (outside VPC, DynamoDB) ──► ISmsGateway ──► external SMS provider (placeholder: simulated)
    Chat (outside VPC, DynamoDB) ──► Amazon Bedrock (Claude + guardrail); lookups via API Gateway with the customer's own token
    EventBridge Scheduler ─► ECS Fargate: anb-cash-deposit | anb-withdrawals (OmsCash) | apx-sync (OmsOrders)
-   Deploy pipeline       ─► ECS Fargate: db-deploy (migrations for all 4 databases)
+   Deploy pipeline       ─► ECS Fargate: db-deploy (publishes the 4 DACPACs)
 ```
 
 ## Multi-tenancy (SaaS)
@@ -187,7 +187,7 @@ How delivery works:
 Prerequisites: .NET 10 SDK, Node 22+, local SQL Server (default instance, Windows auth).
 
 ```bash
-dotnet run --project db/Oms.DbDeploy            # creates/migrates OmsAuth, OmsKyc, OmsCash, OmsOrders; seeds both tenants
+dotnet run --project db/Oms.DbDeploy            # builds the DACPACs and publishes OmsAuth, OmsKyc, OmsCash, OmsOrders; seeds both tenants
                                                 # (admin@alc.local / admin@arc.local, password in appsettings.Development.json)
 dotnet run --project api/Oms.Auth.Api   --launch-profile http   # :5101
 dotnet run --project api/Oms.Kyc.Api    --launch-profile http   # :5102
@@ -212,17 +212,24 @@ Locally all four services must be running, because events are delivered over HTT
 | `api/Oms.Core/Tenancy` | Tenant list, `TenantContext`, `ITenantEntity` |
 | `api/Oms.Core/Data` | `OmsDbContextBase`: tenant filters and stamping, outbox and inbox tables, connection strings (`ConnectionStrings:{Service}` + `Database:Passwords:{Service}`) |
 | `api/Oms.Core/Messaging` | Event contracts and routes, outbox publisher, dispatcher, consumer (inbox), SQS and HTTP transports, local sweeper |
-| `api/Oms.Core/{Auth,Kyc,Cash,Orders}` | Each service's entities, DbContext, migrations and reference data |
+| `api/Oms.Core/{Auth,Kyc,Cash,Orders}` | Each service's entities, DbContext and reference data (EF Core, data access only) |
+| `db/sql/Oms{Auth,Kyc,Cash,Orders}` | The schema of each service database: one SQL database project each (`Microsoft.Build.Sql`), one `.sql` file per table, built into a DACPAC |
 | `api/Oms.ServiceDefaults` | Shared hosting: Lambda/Kestrel, tenant middleware, JWT, ProblemDetails, `/api/{svc}/health`, Swagger at `/api/{svc}/swagger`, and the events-consumer mode (`OMS_LAMBDA_MODE=events`) |
 | `api/Oms.Chat.Api` | Chat: customer assistant (simulated or Bedrock model), read-only tools, safety rules, DynamoDB (or in-memory) store, handoff requests |
 | `api/Oms.Notify.Api` | Notifications: SMS sender (gateway placeholder), DynamoDB (or in-memory locally) store, back-office SMS log |
 | `api/Oms.{Auth,Kyc,Cash,Orders}.Api` | Controllers and event handlers of each microservice |
 | `jobs/Oms.Jobs` | `Oms.Jobs <job-name>`. Runs per tenant and records a `JobRun` per tenant. Exit code 1 means it failed for at least one tenant. |
-| `db/Oms.DbDeploy` | Migrates the 4 databases, ensures the service logins and seeds each tenant. Re-running it changes nothing. |
+| `db/Oms.DbDeploy` | Publishes the 4 DACPACs (DacFx), ensures the service logins, checks the EF model against the schema and seeds each tenant. Re-running it changes nothing. |
 | `web/projects/{onboarding,customer,backoffice}` | Angular 22 apps. `web/projects/shared` holds the API client (combines cross-service screens), tenant config and branding, the auth store and interceptor (tenant header, per-tenant session) and the models. |
 | `docs/` | Architecture diagram and PDFs (summary; use cases and components; AWS services used and reasons). Sources in `docs/src`; rebuild with `powershell -ExecutionPolicy Bypass -File docs/build-docs.ps1` after every change that affects them. |
 
-New migration: `dotnet ef migrations add <Name> -p api/Oms.Core -s db/Oms.DbDeploy -c <Service>DbContext -o <Service>/Migrations`
+**Changing the schema** (the SQL project owns the schema; EF Core only reads and writes it):
+1. Edit or add the `.sql` file in `db/sql/Oms<Service>/dbo/Tables` (a new table is a new file; a new column is a line in the table file).
+2. Update the matching entity and `DbContext` mapping in `api/Oms.Core/<Service>`.
+3. Run `dotnet run --project db/Oms.DbDeploy`. It builds the DACPACs, prints the exact change script it is about to apply, applies it, and **checks the EF model against the schema** (`dotnet run --project db/Oms.DbDeploy -- verify` runs only the check). A model/schema mismatch fails here, not at runtime.
+4. Write changes expand/contract (add first, remove in a later release) so the previous release keeps working after an app rollback.
+
+How the publish behaves: it works out the difference between the project and the live database and applies it. A change that could lose data (dropping a column that holds rows, narrowing a type) is **refused**. A column added by hand to a table in the project is dropped again on the next publish (that is the drift protection), as long as it holds no data. Objects that are not in the project, such as the old `__EFMigrationsHistory` tables, are left alone. Logins, users and permissions are not part of the project: the runner manages them.
 
 ## AWS deployment
 
@@ -237,8 +244,8 @@ Runs on every push to `main` that touches app code or infra.
 
 | Stage | What happens |
 |---|---|
-| **Build** | 4 Lambda zips, 3 Angular builds, an idempotent SQL script per database, and 2 container images. Stored immutably under the release id (first 12 chars of the commit SHA): `s3://omsonaws-artifacts-<acct>/releases/<id>/` and ECR tag `<id>`. The manifest is written last. |
-| **DB** | Manual RDS snapshot (`omsonaws-predeploy-*`, newest 3 kept). Then the stack is updated with only the new DB package, and the `db-deploy` ECS task migrates all 4 databases and ensures the service logins. If it fails, the pipeline stops and the apps stay on the old release. |
+| **Build** | 4 Lambda zips, 3 Angular builds, 4 DACPACs (one per service database), and 2 container images. Stored immutably under the release id (first 12 chars of the commit SHA): `s3://omsonaws-artifacts-<acct>/releases/<id>/` and ECR tag `<id>`. The manifest is written last. |
+| **DB** | Manual RDS snapshot (`omsonaws-predeploy-*`, newest 3 kept). Then the stack is updated with only the new DB package, and the `db-deploy` ECS task publishes the 4 DACPACs, logs the change script it applies, ensures the service logins and checks that the EF model matches the schema. If it fails, the pipeline stops and the apps stay on the old release. |
 | **Apps** | The stack is updated with `ReleaseId=<id>`: the 11 Lambdas (6 API, 5 events) and 3 job task definitions switch together. |
 | **Portals** | The 3 builds sync to their buckets with a `config.<tenant>.json` per tenant; all 6 distributions are invalidated. |
 | **Smoke test** | For each tenant: every portal serves this release and that tenant's config, every service's `/health` reports the release, and the tenant sees only its own funds from its database. |
@@ -251,7 +258,7 @@ Runs on every push to `main` that touches app code or infra.
 ### Rollback
 - **Code and portals**: *Actions → Deploy to AWS → Run workflow* with `release` set to an earlier release id. This skips the build and the DB step. Releases are kept for 180 days; images for the last 30 releases.
 - **Back to before the database split**: the template still passes the old `ConnectionStrings__OmsDb` settings, and the old `AlphaOms` database is left untouched. So releases before the split still run if you roll back to them, using their single database and without tenants. Drop `AlphaOms` once you no longer need that.
-- **Database**: migrations are forward-only. Write them expand/contract (add first, remove in a later release), so the previous code still works after an app rollback. To truly undo a migration, restore the `omsonaws-predeploy-*` snapshot to a new instance and point the stack at it.
+- **Database**: schema changes are forward-only. Write them expand/contract (add first, remove in a later release), so the previous code still works after an app rollback. To truly undo a change, restore the `omsonaws-predeploy-*` snapshot to a new instance and point the stack at it.
 - **CloudFormation**: a failed stack update rolls itself back automatically.
 
 ### Batch jobs

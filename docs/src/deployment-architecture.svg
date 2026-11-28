@@ -76,7 +76,7 @@
   <text x="606" y="316" class="t">Stage DB package</text><text x="606" y="336" class="s">CloudFormation: new DB release, apps unchanged</text>
   <rect x="560" y="366" width="340" height="62" rx="9" fill="#fff4e5" stroke="#c2410c"/>
   <circle cx="584" cy="397" r="13" fill="#c2410c"/><text x="584" y="402" class="num" text-anchor="middle">4</text>
-  <text x="606" y="392" class="t">Run db-deploy ECS task</text><text x="606" y="412" class="s">migrate 4 DBs · service logins · seed tenants</text>
+  <text x="606" y="392" class="t">Run db-deploy ECS task</text><text x="606" y="412" class="s">publish 4 DACPACs · logins · seed tenants</text>
   <rect x="560" y="442" width="340" height="62" rx="9" fill="#fce7f3" stroke="#be185d"/>
   <circle cx="584" cy="473" r="13" fill="#be185d"/><text x="584" y="478" class="num" text-anchor="middle">5</text>
   <text x="606" y="468" class="t">Switch 11 Lambdas + 3 jobs</text><text x="606" y="488" class="s">CloudFormation ReleaseId → new zips / image</text>
@@ -224,7 +224,7 @@
   <text x="60" y="1144" class="s">Any step after the build fails →</text>
   <text x="60" y="1164" class="s">the previous release of Lambdas, batch jobs</text>
   <text x="60" y="1184" class="s">and portals is redeployed and smoke-tested again.</text>
-  <text x="60" y="1216" class="s">Database stays migrated (see card 3).</text>
+  <text x="60" y="1216" class="s">Database stays updated (see card 3).</text>
   <text x="60" y="1248" class="t" style="font-size:13px">Proven</text>
   <text x="60" y="1270" class="s">Drill: back on previous release in 2 m 49 s.</text>
   <text x="60" y="1290" class="s">Runs #11 and #12 rolled back on their own.</text>
@@ -239,17 +239,17 @@
   <text x="500" y="1290" class="s">(full new release ≈ 10–14 min).</text>
   <rect x="920" y="1086" width="420" height="235" rx="10" fill="#e0ecff" stroke="#1d4ed8"/>
   <text x="940" y="1116" class="h" style="fill:#1d4ed8">Databases</text>
-  <text x="940" y="1144" class="s">Forward-only migrations per service DB, expand/</text>
+  <text x="940" y="1144" class="s">Schema in SQL projects (DACPAC) per service DB; forward-only, expand/</text>
   <text x="940" y="1164" class="s">contract style: the previous app release keeps</text>
   <text x="940" y="1184" class="s">working on the newer schema.</text>
   <text x="940" y="1216" class="s">If data must go back: restore the pre-deploy RDS</text>
   <text x="940" y="1236" class="s">snapshot from step 2 (covers all 4 databases).</text>
-  <text x="940" y="1270" class="s">Idempotent SQL script per database is stored</text>
+  <text x="940" y="1270" class="s">DACPACs per database are stored</text>
   <text x="940" y="1290" class="s">with each release for DBA review.</text>
   <rect x="1360" y="1086" width="400" height="235" rx="10" fill="#e8f5e9" stroke="#15803d"/>
   <text x="1380" y="1116" class="h" style="fill:#15803d">Safeguards</text>
   <text x="1380" y="1144" class="s">• Immutable artifacts (S3 180 d, ECR tags)</text>
-  <text x="1380" y="1166" class="s">• DB migrates before apps switch</text>
+  <text x="1380" y="1166" class="s">• DB published before apps switch</text>
   <text x="1380" y="1188" class="s">• Smoke test checks tenant isolation</text>
   <text x="1380" y="1210" class="s">• Login per service: no cross-DB access</text>
   <text x="1380" y="1232" class="s">• Outbox + order saga: retries, compensation</text>

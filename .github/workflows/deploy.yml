@@ -95,16 +95,15 @@ jobs:
           for app in onboarding customer backoffice; do (cd "dist/$app/browser" && zip -qr "../../../../out/web/$app.zip" .); done
           ls -l ../out/web
 
-      - name: Build database package (idempotent SQL scripts for review)
+      - name: Build database package (SQL projects to DACPACs)
         run: |
-          dotnet tool restore
-          dotnet restore db/Oms.DbDeploy   # dotnet-ef 10 no longer restores before reading project metadata
           mkdir -p out/db
-          # One database per microservice: an idempotent script and migration list each (for DBA review).
-          for ctx in Auth Kyc Cash Orders; do
-            dotnet ef migrations script --idempotent -p api/Oms.Core -s db/Oms.DbDeploy -c ${ctx}DbContext -o out/db/oms-${ctx,,}.sql
-            dotnet ef migrations list -p api/Oms.Core -s db/Oms.DbDeploy -c ${ctx}DbContext --no-connect > out/db/migrations-${ctx,,}.txt
+          # One SQL database project per microservice database. Each builds into a DACPAC (the schema, for review and
+          # for the db-deploy task, which publishes it).
+          for db in Auth Kyc Cash Orders; do
+            dotnet build db/sql/Oms$db -c Release -o out/db --nologo -v q
           done
+          ls -l out/db
 
       - name: Build and push container images (jobs, db-deploy)
         run: |
@@ -173,7 +172,7 @@ jobs:
           echo "mode=${{ inputs.release && 'redeploy' || 'release' }}" >> "$GITHUB_OUTPUT"
           echo "Target $TARGET, currently deployed: app=${RELEASE:-none} db=${DB_RELEASE:-none}"
 
-      # ---- new release: database first (expand/contract migrations keep the old code working) ----
+      # ---- new release: database first (expand/contract changes keep the old code working) ----
       - name: Snapshot database
         if: steps.plan.outputs.mode == 'release' && steps.plan.outputs.previous_db != ''
         run: bash infra/scripts/release.sh snapshot-db "${{ steps.plan.outputs.target }}"
@@ -182,7 +181,7 @@ jobs:
         if: steps.plan.outputs.mode == 'release'
         run: bash infra/scripts/release.sh deploy-stack "${{ steps.plan.outputs.previous || steps.plan.outputs.target }}" "${{ steps.plan.outputs.target }}"
 
-      - name: Run DB package (migrations + reference data)
+      - name: Run DB package (publish DACPACs + reference data)
         if: steps.plan.outputs.mode == 'release'
         run: bash infra/scripts/release.sh run-task db-deploy
 

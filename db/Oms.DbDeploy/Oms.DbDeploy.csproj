@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- The SQL Server database package: applies EF Core migrations and reference data. Runs as a one-off ECS task. -->
+  <!--
+    The SQL Server database package. The schema lives in the SQL database projects under db/sql (one per microservice
+    database), is built into DACPACs and published by this program, which runs as a one-off ECS task (and locally).
+  -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -10,10 +13,7 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.15" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15">
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-      <PrivateAssets>all</PrivateAssets>
-    </PackageReference>
+    <PackageReference Include="Microsoft.SqlServer.DacFx" Version="170.6.60" />
   </ItemGroup>
 
   <ItemGroup>
@@ -22,6 +22,24 @@
 
   <ItemGroup>
     <None Update="appsettings*.json" CopyToOutputDirectory="PreserveNewest" />
+    <SqlProject Include="..\sql\*\*.sqlproj" />
   </ItemGroup>
+
+  <!-- Build the SQL projects into DACPACs and put them next to the program (bin/.../dacpacs and the publish folder). -->
+  <Target Name="BuildDacpacs" BeforeTargets="CoreCompile" Condition="'$(SkipDacpacBuild)' != 'true'">
+    <Exec Command="dotnet build &quot;%(SqlProject.FullPath)&quot; -c $(Configuration) -v q --nologo" />
+  </Target>
+  <Target Name="CopyDacpacs" AfterTargets="Build" Condition="'$(SkipDacpacBuild)' != 'true'">
+    <ItemGroup>
+      <BuiltDacpac Include="..\sql\*\bin\$(Configuration)\*.dacpac" />
+    </ItemGroup>
+    <Copy SourceFiles="@(BuiltDacpac)" DestinationFolder="$(OutDir)dacpacs" />
+  </Target>
+  <Target Name="PublishDacpacs" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(SkipDacpacBuild)' != 'true'">
+    <ItemGroup>
+      <PublishDacpac Include="..\sql\*\bin\$(Configuration)\*.dacpac" />
+      <ResolvedFileToPublish Include="@(PublishDacpac)" RelativePath="dacpacs\%(PublishDacpac.Filename)%(PublishDacpac.Extension)" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 
 </Project>
