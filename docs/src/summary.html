@@ -45,7 +45,7 @@
   <div class="meta">
     <div>Repository<b>balajilandge/OMSOnAWS</b></div>
     <div>Environment<b>Internal (AWS us-east-1)</b></div>
-    <div>Live release<b>f21018c9d368</b></div>
+    <div>Live release<b>3a8be7019fc2</b></div>
     <div>Status as of<b>26 Nov 2026</b></div>
   </div>
 </div>
@@ -63,7 +63,7 @@
 </ul>
 <p>GitHub Actions builds and deploys every package with no stored AWS keys (OIDC). Every release is versioned by commit and rolls back automatically when its smoke test fails.</p>
 <div class="callout">
-  <b>Where it stands:</b> release <code>f21018c9d368</code> is live for both tenants, with the order saga, SMS notifications, sign-in MFA, X-Ray tracing and the customer chatbot.
+  <b>Where it stands:</b> release <code>3a8be7019fc2</code> is live for both tenants, with the order saga, SMS notifications, sign-in MFA, X-Ray tracing and the customer chatbot.
   <ul>
     <li>The release passed its smoke test for both tenants.</li>
     <li>The order saga passed all local tests: buy, sell, cancel, a timeout re-send, giving up after the retries, and compensation when the debit fails.</li>
@@ -282,6 +282,7 @@
   <tr><td>fe4c7cd8021f</td><td>SMS notifications and sign-in MFA</td><td class="ok">Live; sign-in and registration codes checked on AWS for both tenants</td></tr>
   <tr><td>5ed6468ad910</td><td>X-Ray tracing (OpenTelemetry)</td><td class="ok">Live; smoke test and MFA checks passed for both tenants</td></tr>
   <tr><td>3759e16feab9</td><td>Customer chatbot (Chat service, simulated model)</td><td class="ok">Live; chat checks passed on AWS for both tenants (lookups through API Gateway, FAQ, advice refusal, masking, handoff, isolation)</td></tr>
+  <tr><td>3a8be7019fc2</td><td>Database schema as SQL projects and DACPACs (replaces EF migrations)</td><td class="ok">Live; the first publish on RDS found the schema already matching, the EF-model check passed and the service checks work. The database step takes about 7 minutes (schema compare on a small, credit-starved RDS instance)</td></tr>
   <tr><td>f21018c9d368</td><td>Database bastion (SSM port forwarding for SSMS)</td><td class="ok">Live; stack update succeeded. Connecting from a laptop not yet tried</td></tr>
   <tr><td>48189b210e04</td><td>AWS WAF in Block mode</td><td class="ok">Live; normal use still works (portal, register, sign-in code, chat), script and log4j probes get 403, and a sign-in flood from one address is blocked</td></tr>
   <tr><td>774aeb6fa9ac</td><td>AWS WAF (Count mode) on the 6 distributions; rate limits enforced (test values)</td><td class="ok">Live; IP, tenant and user limits verified on AWS for both tenants. WAF rules not yet reviewed in the console (Count mode)</td></tr>
