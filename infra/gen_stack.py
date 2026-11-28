@@ -80,6 +80,16 @@ Parameters:
     Type: String
     Default: ENABLED
     AllowedValues: [ENABLED, DISABLED]
+  BastionState:
+    Type: String
+    Default: Enabled
+    AllowedValues: [Enabled, Disabled]
+    Description: >-
+      A tiny EC2 instance used only to reach the database from a laptop (SSMS) through AWS Systems Manager Session Manager
+      port forwarding. It has no inbound ports. Disabled = the instance is removed (saves about $4 a month).
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
   WafMode:
     Type: String
     Default: Count
@@ -118,6 +128,7 @@ Parameters:
 
 Conditions:
   WafBlocks: !Equals [!Ref WafMode, Block]
+  BastionOn: !Equals [!Ref BastionState, Enabled]
 
 Resources:
   # =====================================================================================
@@ -368,6 +379,58 @@ w("""
       VPCSecurityGroups: [!Ref DbSecurityGroup]
       MasterUsername: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:username}}'
       MasterUserPassword: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
+
+  # =====================================================================================
+  # Bastion: lets a developer reach the database from SSMS through Session Manager port forwarding. No inbound ports,
+  # no key pair; access is controlled by IAM (ssm:StartSession). Remove it with BastionState=Disabled.
+  # =====================================================================================
+  BastionSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Condition: BastionOn
+    Properties:
+      GroupDescription: OMS bastion - no inbound; outbound to the database and to Systems Manager
+      VpcId: !Ref VpcId
+
+  DbFromBastion:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: BastionOn
+    Properties:
+      GroupId: !Ref DbSecurityGroup
+      IpProtocol: tcp
+      FromPort: 1433
+      ToPort: 1433
+      SourceSecurityGroupId: !Ref BastionSecurityGroup
+      Description: Bastion (SSMS through Session Manager)
+
+  BastionRole:
+    Type: AWS::IAM::Role
+    Condition: BastionOn
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - { Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: sts:AssumeRole }
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+  BastionProfile:
+    Type: AWS::IAM::InstanceProfile
+    Condition: BastionOn
+    Properties:
+      Roles: [!Ref BastionRole]
+
+  BastionInstance:
+    Type: AWS::EC2::Instance
+    Condition: BastionOn
+    Properties:
+      InstanceType: t3.nano
+      ImageId: !Ref LatestAmiId
+      IamInstanceProfile: !Ref BastionProfile
+      MetadataOptions: { HttpTokens: required }
+      NetworkInterfaces:
+        - { DeviceIndex: '0', AssociatePublicIpAddress: true, SubnetId: !Select [0, !Ref SubnetIds], GroupSet: [!Ref BastionSecurityGroup] }
+      Tags:
+        - { Key: Name, Value: !Sub '${AWS::StackName}-bastion' }
 
   # =====================================================================================
   # Integration events: one SQS queue (+ dead-letter queue) per consuming microservice
@@ -877,6 +940,16 @@ w("""  ApiUrl:
     Value: !Ref TasksSecurityGroup
   DbInstanceId:
     Value: !Ref Database
+  DbEndpointAddress:
+    Value: !GetAtt Database.Endpoint.Address
+""")
+w("""  BastionInstanceId:
+    Condition: BastionOn
+    Value: !Ref BastionInstance
+  BastionPortForwardCommand:
+    Condition: BastionOn
+    Description: Run this on your machine (AWS CLI + Session Manager plugin), then connect SSMS to localhost,14333
+    Value: !Sub 'aws ssm start-session --target ${BastionInstance} --document-name AWS-StartPortForwardingSessionToRemoteHost --parameters host=${Database.Endpoint.Address},portNumber=1433,localPortNumber=14333 --region ${AWS::Region}'
 """)
 
 open(OUT, "w", newline="\n").write("".join(parts))

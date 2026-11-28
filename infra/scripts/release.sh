@@ -72,7 +72,7 @@ cmd_deploy_stack() {
       --no-fail-on-empty-changeset \
       --parameter-overrides \
         VpcId="$VPC_ID" SubnetIds="$SUBNET_IDS" ArtifactsBucket="$ARTIFACTS_BUCKET" \
-        ReleaseId="$release" DbReleaseId="$db_release"         RateLimitMode="${RATE_LIMIT_MODE:-Enforce}" RateLimitIpPerMinute="${RATE_LIMIT_IP:-30}"         RateLimitTenantPerMinute="${RATE_LIMIT_TENANT:-20}" RateLimitUserWritesPerMinute="${RATE_LIMIT_USER_WRITES:-3}"         RateLimitUserReadsPerMinute="${RATE_LIMIT_USER_READS:-10}" WafMode="${WAF_MODE:-Block}" WafSignInRequestsPer60Seconds="${WAF_SIGNIN_PER_MINUTE:-20}"; then
+        ReleaseId="$release" DbReleaseId="$db_release"         RateLimitMode="${RATE_LIMIT_MODE:-Enforce}" RateLimitIpPerMinute="${RATE_LIMIT_IP:-30}"         RateLimitTenantPerMinute="${RATE_LIMIT_TENANT:-20}" RateLimitUserWritesPerMinute="${RATE_LIMIT_USER_WRITES:-3}"         RateLimitUserReadsPerMinute="${RATE_LIMIT_USER_READS:-10}" WafMode="${WAF_MODE:-Block}" WafSignInRequestsPer60Seconds="${WAF_SIGNIN_PER_MINUTE:-20}" BastionState="${BASTION_STATE:-Enabled}"; then
     # The first failures explain the rollback (later ones are just "cancelled" by it).
     echo "---- stack failures ----"
     aws cloudformation describe-stack-events --stack-name "$STACK_NAME" --max-items 300 --output text \

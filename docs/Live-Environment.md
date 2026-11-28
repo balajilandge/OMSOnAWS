@@ -42,6 +42,10 @@ aws secretsmanager get-secret-value --secret-id omsonaws/backoffice-admin-alc --
 aws secretsmanager get-secret-value --secret-id omsonaws/backoffice-admin-arc --query SecretString --output text --region us-east-1
 ```
 
+## Database from SSMS
+
+The RDS database is private. Connect through the bastion with Session Manager port forwarding: copy the `BastionPortForwardCommand` stack output (CloudFormation → `omsonaws` → Outputs), run it on your machine (AWS CLI + Session Manager plugin, an IAM identity allowed `ssm:StartSession`), then in SSMS use server `localhost,14333`, SQL Server Authentication, **Trust server certificate**. Logins: `omsadmin` (password in secret `omsonaws/db-master`) or a per-service login such as `oms_cash` (`omsonaws/db-cash`). Full steps are in the [README](../README.md).
+
 ## Sign-in codes (MFA)
 
 Sign-in needs a password plus a 6-digit code. While test mode is on, **the code is shown on the sign-in screen** (and in the API response and the back-office *SMS log*), so no phone is needed. Codes last 5 minutes, allow 5 wrong attempts, and can be re-sent 3 times, 60 seconds apart.

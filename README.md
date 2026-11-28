@@ -94,6 +94,17 @@ A chat assistant in the customer portal answers questions about the customer's o
 - **Handoff.** "Talk to a person" raises a request with the recent conversation attached; staff see it under **Chat requests** in the back office.
 - **FAQ.** The answers are per tenant (`Knowledge` in `Safety.cs`) and sit in the model prompt. A Bedrock Knowledge Base over real fund documents can replace them later.
 
+### Connecting to the database from your laptop (SSMS)
+
+The database is not publicly accessible. A small bastion instance (`omsonaws-bastion`, t3.nano, about $4/month) lets you reach it through **AWS Systems Manager Session Manager port forwarding**: it has no inbound ports and no key pair, and access is controlled by IAM.
+
+1. Install the AWS CLI and the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html), and sign in with an IAM identity that may call `ssm:StartSession` (for example `aws configure sso`).
+2. Open the stack outputs (CloudFormation → `omsonaws` → Outputs) and copy `BastionPortForwardCommand`. It looks like this: `aws ssm start-session --target <bastion id> --document-name AWS-StartPortForwardingSessionToRemoteHost --parameters host=<database endpoint>,portNumber=1433,localPortNumber=14333 --region us-east-1`. Leave it running.
+3. In SSMS connect to **Server name** `localhost,14333`, **Authentication** SQL Server Authentication, and tick **Trust server certificate**. Port 14333 avoids a clash with a local SQL Server on 1433.
+4. **Login:** `omsadmin` with the password from the Secrets Manager secret `omsonaws/db-master` (sees every database), or a service login such as `oms_cash` (`omsonaws/db-cash`), which sees only its own database (`OmsAuth`, `OmsKyc`, `OmsCash`, `OmsOrders`).
+
+Turn the bastion off with the repository variable `BASTION_STATE=Disabled` and a re-run of the deploy; the stack parameter `BastionState` removes the instance and the extra database security group rule. Use a read-only login for routine looking around: `omsadmin` can change anything.
+
 ### AWS WAF and Shield
 
 An AWS WAF web ACL (`omsonaws-web`, global scope, in us-east-1) is attached to all six CloudFront distributions, so it sees the real caller address before any Lambda starts. **Shield Standard** is on automatically and costs nothing. Shield Advanced (about $3,000/month) is not used.
@@ -262,6 +273,7 @@ They are scheduled by EventBridge Scheduler: deposits and withdrawals every 30 m
 ### Cost (sample traffic)
 - **Chatbot:** Amazon Bedrock is pay-per-token and is only used when `ChatProvider=Bedrock` (the default is the simulated model). The Chat Lambda and DynamoDB stay within the free tier.
 - **X-Ray:** the free tier covers 100,000 traces a month. The X-Ray VPC endpoint is about $7/month.
+- **Bastion:** about $4/month for the t3.nano (less if disabled); Session Manager itself is free.
 - **Rate limiting:** the DynamoDB VPC endpoint is about $7/month. The counter writes (three per request at most) cost a few dollars per million requests.
 - **Free tier:** Lambda, API Gateway, SQS, CloudFront (6 distributions), S3, ECR and EventBridge Scheduler stay within it.
 - **RDS** `db.t3.micro` SQL Server Express: covered by the free tier or free-plan credits. It is the only always-on database, shared by the 4 service databases.

@@ -147,6 +147,7 @@ jobs:
       RATE_LIMIT_USER_READS: ${{ vars.RATE_LIMIT_USER_READS }}
       WAF_MODE: ${{ vars.WAF_MODE }}                      # Count (default) or Block
       WAF_SIGNIN_PER_MINUTE: ${{ vars.WAF_SIGNIN_PER_MINUTE }}
+      BASTION_STATE: ${{ vars.BASTION_STATE }}            # Enabled (default) or Disabled
     steps:
       - uses: actions/checkout@v5
 
