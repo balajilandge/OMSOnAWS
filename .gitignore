@@ -487,3 +487,6 @@ $RECYCLE.BIN/
 web/node_modules/
 web/dist/
 web/.angular/
+
+# Private files that hold credentials (never commit)
+docs/private/
