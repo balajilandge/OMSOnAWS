@@ -1,6 +1,6 @@
 # OMS on AWS: live environment and test access
 
-Internal test environment in AWS `us-east-1`. Live release: **`774aeb6fa9ac`** (checked 27 Nov 2026). It is not production-ready.
+Internal test environment in AWS `us-east-1`. Live release: **`48189b210e04`** (checked 27 Nov 2026). It is not production-ready.
 
 > **Keep these links private.** The SMS gateway is simulated and `SmsTestMode` is on, so a sign-in code is shown on the sign-in screen. Anyone with a URL can register and see their own code. Switch test mode off before sharing the environment.
 

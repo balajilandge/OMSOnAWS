@@ -45,7 +45,7 @@
   <div class="meta">
     <div>Repository<b>balajilandge/OMSOnAWS</b></div>
     <div>Environment<b>Internal (AWS us-east-1)</b></div>
-    <div>Live release<b>774aeb6fa9ac</b></div>
+    <div>Live release<b>48189b210e04</b></div>
     <div>Status as of<b>26 Nov 2026</b></div>
   </div>
 </div>
@@ -63,7 +63,7 @@
 </ul>
 <p>GitHub Actions builds and deploys every package with no stored AWS keys (OIDC). Every release is versioned by commit and rolls back automatically when its smoke test fails.</p>
 <div class="callout">
-  <b>Where it stands:</b> release <code>774aeb6fa9ac</code> is live for both tenants, with the order saga, SMS notifications, sign-in MFA, X-Ray tracing and the customer chatbot.
+  <b>Where it stands:</b> release <code>48189b210e04</code> is live for both tenants, with the order saga, SMS notifications, sign-in MFA, X-Ray tracing and the customer chatbot.
   <ul>
     <li>The release passed its smoke test for both tenants.</li>
     <li>The order saga passed all local tests: buy, sell, cancel, a timeout re-send, giving up after the retries, and compensation when the debit fails.</li>
@@ -110,7 +110,7 @@
   <tr><td>Secrets Manager (9)</td><td>DB master login, 4 service-login passwords, the JWT signing key, and a back-office admin for each tenant. Read at runtime; never stored in GitHub.</td></tr>
   <tr><td>S3 artifacts + ECR</td><td>Every release under <code>releases/&lt;id&gt;/</code> for 180 days (the template is staged there too); immutable image tags, last 30 kept.</td></tr>
   <tr><td>Chat (Lambda) + DynamoDB + Bedrock</td><td>The chatbot, running outside the VPC so it can call Bedrock and the API. DynamoDB table <code>omsonaws-chat</code> holds conversations (30 days), rate limits and handoff requests. <b>Amazon Bedrock</b> (Claude, Converse API with tools) answers when <code>ChatProvider=Bedrock</code>, with a guardrail that denies personal investment advice and masks personal data.</td></tr>
-  <tr><td>AWS WAF + Shield Standard</td><td>One global web ACL on the 6 CloudFront distributions: sign-in flood limit per IP, IP reputation, known bad inputs and the common attack rules. Count mode first (records only), then Block. Shield Standard is automatic. About $10 a month plus $0.60 per million requests.</td></tr>
+  <tr><td>AWS WAF + Shield Standard</td><td>One global web ACL on the 6 CloudFront distributions: sign-in flood limit per IP, IP reputation, known bad inputs and the common attack rules. Runs in Block mode (403). Shield Standard is automatic. About $10 a month plus $0.60 per million requests.</td></tr>
   <tr><td>AWS X-Ray</td><td>Traces from all services, kept only for meaningful operations (writes, failures, slow reads, events, batch runs with work). Lambda active tracing is on for the 6 API functions. Sent through an X-Ray VPC endpoint. A 100% sampling rule applies to the traces that are kept, and the groups <code>omsonaws-alc</code> and <code>omsonaws-arc</code> filter traces by tenant.</td></tr>
   <tr><td>CloudWatch Logs · IAM</td><td>Logs for the 8 Lambdas and the ECS tasks (14 days). The GitHub OIDC deploy role and the CloudFormation execution role.</td></tr>
 </table>
@@ -282,6 +282,7 @@
   <tr><td>fe4c7cd8021f</td><td>SMS notifications and sign-in MFA</td><td class="ok">Live; sign-in and registration codes checked on AWS for both tenants</td></tr>
   <tr><td>5ed6468ad910</td><td>X-Ray tracing (OpenTelemetry)</td><td class="ok">Live; smoke test and MFA checks passed for both tenants</td></tr>
   <tr><td>3759e16feab9</td><td>Customer chatbot (Chat service, simulated model)</td><td class="ok">Live; chat checks passed on AWS for both tenants (lookups through API Gateway, FAQ, advice refusal, masking, handoff, isolation)</td></tr>
+  <tr><td>48189b210e04</td><td>AWS WAF in Block mode</td><td class="ok">Live; normal use still works (portal, register, sign-in code, chat), script and log4j probes get 403, and a sign-in flood from one address is blocked</td></tr>
   <tr><td>774aeb6fa9ac</td><td>AWS WAF (Count mode) on the 6 distributions; rate limits enforced (test values)</td><td class="ok">Live; IP, tenant and user limits verified on AWS for both tenants. WAF rules not yet reviewed in the console (Count mode)</td></tr>
   <tr><td>7724ce6c4c44</td><td>API rate limiting (IP, tenant, user), Log mode</td><td class="ok">Live; chat and MFA checks passed for both tenants. Counters in DynamoDB not yet confirmed (Log mode, no AWS log access)</td></tr>
   <tr><td>fc351cb6511c</td><td>X-Ray keeps meaningful traces only</td><td class="ok">Live; chat and MFA checks passed on AWS for both tenants (trace filter not yet confirmed in the X-Ray console)</td></tr>

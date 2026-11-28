@@ -105,7 +105,7 @@ An AWS WAF web ACL (`omsonaws-web`, global scope, in us-east-1) is attached to a
 | `KnownBadInputs` | AWS managed rules for known exploit patterns |
 | `CommonRules` | AWS managed core rule set (common web attacks) |
 
-- **Mode:** the stack parameter `WafMode` is `Count` (rules only record what they would block) or `Block` (403; the default since the first review). Review the sampled requests and the `omsonaws-*` metrics in the WAF console. Set the repository variables `WAF_MODE` and `WAF_SIGNIN_PER_MINUTE` to change them without a code change.
+- **Mode:** the stack parameter `WafMode` is `Count` (rules only record what they would block) or `Block` (403; the default now). Review the sampled requests and the `omsonaws-*` metrics in the WAF console. Set the repository variables `WAF_MODE` and `WAF_SIGNIN_PER_MINUTE` to change them without a code change.
 - **Cost:** about $5 for the web ACL plus $1 for each of the 4 rules a month, and $0.60 per million requests. Bot Control and account-takeover prevention are not enabled (each costs about $10 a month extra). WAF logging is not enabled.
 - **Next to the app limits:** WAF stops floods at CloudFront; the per-IP, per-tenant and per-user limits below still apply inside the services.
 

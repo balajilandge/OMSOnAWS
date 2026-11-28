@@ -43,7 +43,7 @@
   <div class="meta">
     <div>Tenants<b>ALC · ARC</b></div>
     <div>Environment<b>Internal, us-east-1</b></div>
-    <div>Live release<b>774aeb6fa9ac</b></div>
+    <div>Live release<b>48189b210e04</b></div>
     <div>Date<b>26 Nov 2026</b></div>
   </div>
 </div>
@@ -212,7 +212,7 @@
   <tr><td><b>Database package</b></td><td>db-deploy image</td><td>ECS Fargate task <code>omsonaws-db-deploy</code> (run by the pipeline)</td><td>Migrates the 4 databases, creates the service logins, seeds each tenant's admin and funds</td><td>20, 21</td></tr>
   <tr><td><b>Service databases</b></td><td>EF Core migrations</td><td>RDS SQL Server Express (one instance): <code>OmsAuth</code>, <code>OmsKyc</code>, <code>OmsCash</code>, <code>OmsOrders</code></td><td>Each service's own data, tenant-tagged; one login per service</td><td>all</td></tr>
   <tr><td><b>Integration events</b></td><td>(in service code)</td><td>SQS queues + dead-letter queues ×4, SQS VPC endpoint, outbox and saga-timeout sweep schedules ×4</td><td>Reliable service-to-service messaging; order saga commands and replies</td><td>01, 02, 08, 10, 12, 18, 19</td></tr>
-  <tr><td><b>Web firewall</b></td><td>(in the stack)</td><td>AWS WAF web ACL <code>omsonaws-web</code> on the 6 CloudFront distributions; Shield Standard</td><td>Sign-in flood limit per IP and managed attack rules, before any Lambda starts (Count, then Block)</td><td>all</td></tr>
+  <tr><td><b>Web firewall</b></td><td>(in the stack)</td><td>AWS WAF web ACL <code>omsonaws-web</code> on the 6 CloudFront distributions; Shield Standard</td><td>Sign-in flood limit per IP and managed attack rules, before any Lambda starts (Block mode)</td><td>all</td></tr>
   <tr><td><b>Rate limiting</b></td><td>(in every API package)</td><td>DynamoDB table <code>omsonaws-ratelimit</code>, DynamoDB VPC endpoint, stack parameters for the mode and the four limits</td><td>Per-IP, per-tenant and per-user request limits; 429 with Retry-After</td><td>all</td></tr>
   <tr><td><b>Tracing</b></td><td>(in every package)</td><td>AWS X-Ray: meaningful traces only (writes, failures, events, batch runs with work), Lambda active tracing on the API functions, X-Ray VPC endpoint, a group per tenant</td><td>OpenTelemetry traces of every use case across services, SQL, SQS and DynamoDB, searchable by tenant and order</td><td>all</td></tr>
   <tr><td><b>Release pipeline</b></td><td>deploy.yml, release.sh</td><td>GitHub Actions → OIDC role → S3 artifacts, ECR, CloudFormation <code>omsonaws</code></td><td>Build, deploy, smoke test, automatic and manual rollback</td><td>20, 21</td></tr>
