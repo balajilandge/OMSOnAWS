@@ -266,7 +266,7 @@
   <tr><th style="width:24%">Scenario</th><th>Action</th></tr>
   <tr><td>Deploy fails after the build</td><td>Automatic: the previous release of the Lambdas, jobs and portals is redeployed.</td></tr>
   <tr><td>Problem found later</td><td>Run <i>Deploy to AWS</i> with <code>release</code> set to an earlier id. The build and DB steps are skipped.</td></tr>
-  <tr><td>Back to before the database split</td><td>The stack still provides the old single-database settings, and the old <code>AlphaOms</code> database is left untouched, so earlier releases still run after a rollback.</td></tr>
+  <tr><td>Back to before the database split</td><td>No longer possible: the old <code>AlphaOms</code> and <code>OmsDb</code> databases and the stack's legacy settings were removed on 28 Nov 2026 (a snapshot was taken first). Rolling back to any release since the split still works.</td></tr>
   <tr><td>Bad database change</td><td>Schema changes are forward-only (expand/contract), so the previous code keeps working on the new schema. If data must go back, restore the pre-deploy snapshot, which covers all 4 databases.</td></tr>
 </table>
 
@@ -339,7 +339,6 @@
   <li><b>On AWS, still to test:</b> KYC approval, cash, orders and the batch jobs need a back-office sign-in (the admin secrets). Restoring a database snapshot is also untested.</li>
   <li><b>SMS provider:</b> choose the provider, register the sender IDs (AlphaCap, AlRajhiCap) with CST, implement <code>HttpSmsGateway</code> and its delivery receipts, fill in <code>omsonaws/sms-gateway</code>, then set <code>Sms__Provider=Http</code> and <code>SmsTestMode=false</code>. Arabic SMS texts are also still to do.</li>
   <li><b>Chatbot on Bedrock:</b> enable model access in the account, check the model id, then set <code>ChatProvider=Bedrock</code> and test the guardrail, answers in Arabic and the tool calls. Still to do: a Bedrock Knowledge Base over real fund documents, streaming replies, and a staff view of full conversations for audit.</li>
-  <li><b>Clean-up:</b> drop the old <code>AlphaOms</code> database once rolling back to a release before the split is no longer needed.</li>
   <li><b>Enterprise move:</b> move the repo to the enterprise GitHub organisation, then update the OIDC trust and the <code>AWS_ROLE_ARN</code> variable.</li>
   <li><b>Hardening:</b>
     <ul>

@@ -233,8 +233,8 @@
   <text x="500" y="1144" class="s">Run "Deploy to AWS" with release = &lt;earlier id&gt;.</text>
   <text x="500" y="1164" class="s">Build and DB steps are skipped; stored artifacts</text>
   <text x="500" y="1184" class="s">are redeployed (steps 5–7).</text>
-  <text x="500" y="1216" class="s">Pre-split releases still run: legacy settings are</text>
-  <text x="500" y="1236" class="s">kept and the old AlphaOms database is untouched.</text>
+  <text x="500" y="1216" class="s">Pre-split releases can no longer be rolled</text>
+  <text x="500" y="1236" class="s">back to: AlphaOms and OmsDb were removed.</text>
   <text x="500" y="1270" class="s">Drill: rollback 1 m 47 s · roll forward 1 m 29 s</text>
   <text x="500" y="1290" class="s">(full new release ≈ 10–14 min).</text>
   <rect x="920" y="1086" width="420" height="235" rx="10" fill="#e0ecff" stroke="#1d4ed8"/>

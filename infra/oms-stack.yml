@@ -583,9 +583,6 @@ Resources:
           RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
           RateLimit__ForwardedHops: '2'   # X-Forwarded-For ends with: viewer (added by CloudFront), CloudFront edge (added by API Gateway)
           RateLimit__Endpoint: !Sub ['https://${Dns}', { Dns: !Select [1, !Split [':', !Select [0, !GetAtt DynamoDbEndpoint.DnsEntries]]] }]
-          # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
-          ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
-          Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
   AuthPermission:
     Type: AWS::Lambda::Permission
     Properties:
@@ -632,9 +629,6 @@ Resources:
           Messaging__Queues__orders: !Ref OrdersEventsQueue
           Messaging__Queues__notify: !Ref NotifyEventsQueue
           Mfa__ExposeCodeInResponse: !Ref SmsTestMode   # test environments only (simulated SMS)
-          # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
-          ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
-          Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
   AuthEventsMapping:
     Type: AWS::Lambda::EventSourceMapping
     Properties:
@@ -696,9 +690,6 @@ Resources:
           RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
           RateLimit__ForwardedHops: '2'   # X-Forwarded-For ends with: viewer (added by CloudFront), CloudFront edge (added by API Gateway)
           RateLimit__Endpoint: !Sub ['https://${Dns}', { Dns: !Select [1, !Split [':', !Select [0, !GetAtt DynamoDbEndpoint.DnsEntries]]] }]
-          # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
-          ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
-          Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
   KycPermission:
     Type: AWS::Lambda::Permission
     Properties:
@@ -744,9 +735,6 @@ Resources:
           Messaging__Queues__cash: !Ref CashEventsQueue
           Messaging__Queues__orders: !Ref OrdersEventsQueue
           Messaging__Queues__notify: !Ref NotifyEventsQueue
-          # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
-          ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
-          Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
   KycEventsMapping:
     Type: AWS::Lambda::EventSourceMapping
     Properties:
@@ -808,9 +796,6 @@ Resources:
           RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
           RateLimit__ForwardedHops: '2'   # X-Forwarded-For ends with: viewer (added by CloudFront), CloudFront edge (added by API Gateway)
           RateLimit__Endpoint: !Sub ['https://${Dns}', { Dns: !Select [1, !Split [':', !Select [0, !GetAtt DynamoDbEndpoint.DnsEntries]]] }]
-          # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
-          ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
-          Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
   CashPermission:
     Type: AWS::Lambda::Permission
     Properties:
@@ -856,9 +841,6 @@ Resources:
           Messaging__Queues__cash: !Ref CashEventsQueue
           Messaging__Queues__orders: !Ref OrdersEventsQueue
           Messaging__Queues__notify: !Ref NotifyEventsQueue
-          # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
-          ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
-          Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
   CashEventsMapping:
     Type: AWS::Lambda::EventSourceMapping
     Properties:
@@ -920,9 +902,6 @@ Resources:
           RateLimit__UserReadsPerMinute: !Ref RateLimitUserReadsPerMinute
           RateLimit__ForwardedHops: '2'   # X-Forwarded-For ends with: viewer (added by CloudFront), CloudFront edge (added by API Gateway)
           RateLimit__Endpoint: !Sub ['https://${Dns}', { Dns: !Select [1, !Split [':', !Select [0, !GetAtt DynamoDbEndpoint.DnsEntries]]] }]
-          # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
-          ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
-          Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
   OrdersPermission:
     Type: AWS::Lambda::Permission
     Properties:
@@ -968,9 +947,6 @@ Resources:
           Messaging__Queues__cash: !Ref CashEventsQueue
           Messaging__Queues__orders: !Ref OrdersEventsQueue
           Messaging__Queues__notify: !Ref NotifyEventsQueue
-          # Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.
-          ConnectionStrings__OmsDb: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True'
-          Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'
   OrdersEventsMapping:
     Type: AWS::Lambda::EventSourceMapping
     Properties:
@@ -1337,11 +1313,8 @@ Resources:
             - { Name: OMS_RELEASE, Value: !Ref ReleaseId }
             - { Name: AWS_REGION, Value: !Ref AWS::Region }
             - { Name: ConnectionStrings__Cash, Value: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=OmsCash;User Id=oms_cash;Encrypt=True;TrustServerCertificate=True' }
-            # pre-split releases (rollback)
-            - { Name: ConnectionStrings__OmsDb, Value: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True' }
           Secrets:
             - { Name: Database__Passwords__Cash, ValueFrom: !Ref DbCashSecret }
-            - { Name: Database__Password, ValueFrom: !Sub '${DbSecret}:password::' }
           LogConfiguration:
             LogDriver: awslogs
             Options: { awslogs-group: !Ref TasksLogGroup, awslogs-region: !Ref AWS::Region, awslogs-stream-prefix: anb-cash-deposit }
@@ -1367,11 +1340,8 @@ Resources:
             - { Name: OMS_RELEASE, Value: !Ref ReleaseId }
             - { Name: AWS_REGION, Value: !Ref AWS::Region }
             - { Name: ConnectionStrings__Cash, Value: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=OmsCash;User Id=oms_cash;Encrypt=True;TrustServerCertificate=True' }
-            # pre-split releases (rollback)
-            - { Name: ConnectionStrings__OmsDb, Value: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True' }
           Secrets:
             - { Name: Database__Passwords__Cash, ValueFrom: !Ref DbCashSecret }
-            - { Name: Database__Password, ValueFrom: !Sub '${DbSecret}:password::' }
           LogConfiguration:
             LogDriver: awslogs
             Options: { awslogs-group: !Ref TasksLogGroup, awslogs-region: !Ref AWS::Region, awslogs-stream-prefix: anb-withdrawals }
@@ -1403,11 +1373,8 @@ Resources:
             - { Name: Messaging__Queues__cash, Value: !Ref CashEventsQueue }
             - { Name: Messaging__Queues__orders, Value: !Ref OrdersEventsQueue }
             - { Name: Messaging__Queues__notify, Value: !Ref NotifyEventsQueue }
-            # pre-split releases (rollback)
-            - { Name: ConnectionStrings__OmsDb, Value: !Sub 'Server=${Database.Endpoint.Address},${Database.Endpoint.Port};Database=AlphaOms;User Id=omsadmin;Encrypt=True;TrustServerCertificate=True' }
           Secrets:
             - { Name: Database__Passwords__Orders, ValueFrom: !Ref DbOrdersSecret }
-            - { Name: Database__Password, ValueFrom: !Sub '${DbSecret}:password::' }
           LogConfiguration:
             LogDriver: awslogs
             Options: { awslogs-group: !Ref TasksLogGroup, awslogs-region: !Ref AWS::Region, awslogs-stream-prefix: apx-sync }

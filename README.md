@@ -257,7 +257,7 @@ Runs on every push to `main` that touches app code or infra.
 
 ### Rollback
 - **Code and portals**: *Actions → Deploy to AWS → Run workflow* with `release` set to an earlier release id. This skips the build and the DB step. Releases are kept for 180 days; images for the last 30 releases.
-- **Back to before the database split**: the template still passes the old `ConnectionStrings__OmsDb` settings, and the old `AlphaOms` database is left untouched. So releases before the split still run if you roll back to them, using their single database and without tenants. Drop `AlphaOms` once you no longer need that.
+- **Releases from before the database split** (single `AlphaOms` database, no tenants) can no longer be rolled back to: the old `AlphaOms` and `OmsDb` databases and the stack's legacy settings were removed on 2026-11-28 (the snapshot `omsonaws-cleanup-202611281303` was taken first). Rolling back to any release since the split still works.
 - **Database**: schema changes are forward-only. Write them expand/contract (add first, remove in a later release), so the previous code still works after an app rollback. To truly undo a change, restore the `omsonaws-predeploy-*` snapshot to a new instance and point the stack at it.
 - **CloudFormation**: a failed stack update rolls itself back automatically.
 

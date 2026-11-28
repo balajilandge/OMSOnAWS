@@ -12,7 +12,6 @@ TENANTS = [("alc", "Alc", "ALC", "Alpha Capital"), ("arc", "Arc", "ARC", "Al Raj
 APPS = [("onboarding", "Onboarding", "onboarding (KYC) portal"), ("customer", "Customer", "customer portal"), ("backoffice", "Backoffice", "back office")]
 DB_HOST = "Server=${Database.Endpoint.Address},${Database.Endpoint.Port}"
 DB_OPTS = "Encrypt=True;TrustServerCertificate=True"
-LEGACY_CS = f"{DB_HOST};Database=AlphaOms;User Id=omsadmin;{DB_OPTS}"
 
 
 def dist_logical(t, app):
@@ -530,11 +529,6 @@ def service_env(svc, Name, indent, events=False):
         lines.append("Mfa__ExposeCodeInResponse: !Ref SmsTestMode   # test environments only (simulated SMS)")
     if not events:
         lines += rate_limit_lines(vpc=True)
-    lines += [
-        "# Pre-split releases read these (single AlphaOms database) - kept so a rollback to them still works.",
-        f"ConnectionStrings__OmsDb: !Sub '{LEGACY_CS}'",
-        "Database__Password: !Sub '{{resolve:secretsmanager:${DbSecret}:SecretString:password}}'",
-    ]
     return "\n".join(pad + l for l in lines)
 
 
@@ -708,11 +702,8 @@ for Logical, job, Name, desc, rate in JOBS:
             - {{ Name: OMS_RELEASE, Value: !Ref ReleaseId }}
             - {{ Name: AWS_REGION, Value: !Ref AWS::Region }}
             - {{ Name: ConnectionStrings__{Name}, Value: !Sub '{DB_HOST};Database=Oms{Name};User Id=oms_{svc};{DB_OPTS}' }}{messaging}
-            # pre-split releases (rollback)
-            - {{ Name: ConnectionStrings__OmsDb, Value: !Sub '{LEGACY_CS}' }}
           Secrets:
             - {{ Name: Database__Passwords__{Name}, ValueFrom: !Ref Db{Name}Secret }}
-            - {{ Name: Database__Password, ValueFrom: !Sub '${{DbSecret}}:password::' }}
           LogConfiguration:
             LogDriver: awslogs
             Options: {{ awslogs-group: !Ref TasksLogGroup, awslogs-region: !Ref AWS::Region, awslogs-stream-prefix: {job} }}
