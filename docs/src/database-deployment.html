@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Database deployment and rollback</title>
+<style>
+  @page { size: A4; margin: 14mm 13mm 15mm 13mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1d2433; font-size: 9.8pt; line-height: 1.42; margin: 0; background: #fff; }
+  h1 { font-size: 23pt; margin: 0 0 4px; }
+  h2 { font-size: 13.5pt; margin: 18px 0 8px; padding-bottom: 4px; border-bottom: 2px solid #0f766e; break-after: avoid; }
+  h3 { font-size: 10.8pt; margin: 12px 0 6px; break-after: avoid; }
+  p { margin: 0 0 7px; }
+  ul, ol { margin: 0 0 7px; padding-left: 18px; } li { margin-bottom: 2px; }
+  code { font-family: Consolas, monospace; font-size: 8.5pt; background: #f1f3f6; padding: 0 3px; border-radius: 3px; }
+  table { width: 100%; border-collapse: collapse; margin: 5px 0 11px; font-size: 8.8pt; }
+  th, td { border: 1px solid #d9dee7; padding: 4px 6px; text-align: left; vertical-align: top; }
+  th { background: #f1f3f6; font-weight: 600; }
+  tr { break-inside: avoid; }
+  .cover { border-left: 6px solid #0f766e; padding: 6px 0 6px 16px; margin-bottom: 14px; }
+  .sub { color: #5b6475; font-size: 11pt; }
+  .meta { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0 4px; }
+  .meta div { background: #f1f3f6; border-radius: 6px; padding: 6px 9px; font-size: 8.4pt; color: #5b6475; }
+  .meta b { display: block; font-size: 10.2pt; color: #1d2433; }
+  .callout { background: #e6f4f2; border-radius: 6px; padding: 9px 12px; margin: 8px 0 12px; }
+  .layer { break-after: avoid; }
+  .pb { break-before: page; }
+  .layer td { background: #e6f4f2; font-weight: 700; color: #0f766e; }
+  .svc { font-weight: 600; white-space: nowrap; }
+  .small { font-size: 8.4pt; color: #5b6475; }
+  .keep { break-inside: avoid; }
+  .tag { display: inline-block; font-size: 7.8pt; padding: 0 5px; border-radius: 8px; background: #eef2ff; color: #3730a3; margin-right: 2px; white-space: nowrap; }
+  .no { color: #b91c1c; font-weight: 600; } .later { color: #92400e; font-weight: 600; }
+  svg { width: 100%; height: auto; display: block; margin: 6px 0 10px; }
+  figure { margin: 0 0 8px; break-inside: avoid; } figcaption { font-size: 8.4pt; color: #5b6475; }
+</style>
+</head>
+<body>
+<div class="cover">
+  <h1>Database deployment and rollback</h1>
+  <div class="sub">How schema changes reach the four SQL Server databases, what protects each release, and how to undo one</div>
+  <div class="meta">
+    <div>Databases<b>OmsAuth, OmsKyc, OmsCash, OmsOrders</b></div>
+    <div>Engine<b>RDS SQL Server Express</b></div>
+    <div>Mechanism<b>SQL projects, DACPAC</b></div>
+    <div>Live release<b>c1ba51e4916f</b></div>
+  </div>
+</div>
+
+<h2>1. Strategy in brief</h2>
+<ul>
+  <li><b>Schema is code.</b> Each microservice database has a SQL database project (<code>db/sql/&lt;Database&gt;</code>) built into a DACPAC. EF Core is used for data access only, and there are no stored procedures.</li>
+  <li><b>Declarative, not scripted.</b> The <code>db-deploy</code> task compares the DACPAC with the live database, logs the generated script and applies only the difference. A change that could lose data (dropping a column, narrowing a type) is refused; objects the project does not know are left alone.</li>
+  <li><b>Database first, apps second.</b> The new schema is applied while the apps still run the previous release, so every change must be backward compatible (expand/contract). The apps switch only after the database step succeeds.</li>
+  <li><b>Safety net before every release.</b> A manual RDS snapshot <code>omsonaws-predeploy-&lt;release&gt;</code> is taken first (newest 3 kept), on top of 7-day automated backups and deletion protection.</li>
+  <li><b>Fail closed.</b> If <code>db-deploy</code> fails, the pipeline stops and the apps stay on the old release. A schema/EF-model check also fails the release before the apps switch.</li>
+  <li><b>Fresh environment.</b> On an empty server the same task creates the databases, applies the schema and seeds only reference data (back-office admins, funds); there is no customer data.</li>
+</ul>
+
+<h2>2. Deployment flow</h2>
+<figure><svg viewBox="0 0 720 746" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#1d2433"><style>.lb{font-size:11px;fill:#475569;font-weight:600}</style><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker></defs><rect x="150" y="10" width="300" height="46" rx="8" fill="#eef2ff" stroke="#4338ca" stroke-width="1.6"/><text x="300.0" y="37.0" text-anchor="middle">Push to main (db, api, web ...)</text><line x1="300.0" y1="56" x2="300.0" y2="78" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="150" y="78" width="300" height="46" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="98.0" text-anchor="middle">Build: SQL projects to DACPACs,</text><text x="300.0" y="112.0" text-anchor="middle">db-deploy image, Lambdas, portals</text><line x1="300.0" y1="124" x2="300.0" y2="146" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="150" y="146" width="300" height="46" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="166.0" text-anchor="middle">Snapshot database</text><text x="300.0" y="180.0" text-anchor="middle">omsonaws-predeploy-RELEASE (newest 3 kept)</text><line x1="300.0" y1="192" x2="300.0" y2="214" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="150" y="214" width="300" height="46" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="234.0" text-anchor="middle">Stage release: stack gets the new DB package,</text><text x="300.0" y="248.0" text-anchor="middle">apps stay on the current release</text><line x1="300.0" y1="260" x2="300.0" y2="282" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="150" y="282" width="300" height="46" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="309.0" text-anchor="middle">Run db-deploy ECS task (detail in figure 2)</text><line x1="300.0" y1="328" x2="300.0" y2="350" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><polygon points="300.0,350 450,390.0 300.0,430 150,390.0" fill="#fef3c7" stroke="#b45309" stroke-width="1.6"/><text x="300.0" y="394.0" text-anchor="middle">db-deploy exit code 0?</text><line x1="450" y1="390" x2="520" y2="390" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="456" y="384" class="lb">no</text><rect x="520" y="358" width="190" height="64" rx="8" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.6"/><text x="615.0" y="387.0" text-anchor="middle">STOP: apps not switched</text><text x="615.0" y="401.0" text-anchor="middle">old release keeps running</text><line x1="300.0" y1="430" x2="300.0" y2="452" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="308.0" y="446" class="lb">yes</text><rect x="150" y="452" width="300" height="46" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="479.0" text-anchor="middle">Switch Lambdas and batch jobs to new release</text><line x1="300.0" y1="498" x2="300.0" y2="520" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="150" y="520" width="300" height="46" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="547.0" text-anchor="middle">Publish portals (S3 + CloudFront invalidation)</text><line x1="300.0" y1="566" x2="300.0" y2="588" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><polygon points="300.0,588 450,628.0 300.0,668 150,628.0" fill="#fef3c7" stroke="#b45309" stroke-width="1.6"/><text x="300.0" y="632.0" text-anchor="middle">Smoke test passes?</text><line x1="450" y1="628" x2="520" y2="628" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="456" y="622" class="lb">no</text><rect x="520" y="596" width="190" height="64" rx="8" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.6"/><text x="615.0" y="625.0" text-anchor="middle">Auto-rollback of apps + portals</text><text x="615.0" y="639.0" text-anchor="middle">(database stays migrated)</text><line x1="300.0" y1="668" x2="300.0" y2="690" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="308.0" y="684" class="lb">yes</text><rect x="150" y="690" width="300" height="46" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.6"/><text x="300.0" y="717.0" text-anchor="middle">Release live</text></svg><figcaption>Figure 1. Release pipeline (deploy.yml, release.sh). The red boxes are the automatic safeguards.</figcaption></figure>
+
+<h2 class="pb">3. What the db-deploy task does</h2>
+<figure><svg viewBox="0 0 720 308" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#1d2433"><style>.lb{font-size:11px;fill:#475569;font-weight:600}</style><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker></defs><rect x="100" y="10" width="520" height="40" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="360.0" y="34.0" text-anchor="middle">1  Create the empty database if missing (one database at a time)</text><line x1="360.0" y1="50" x2="360.0" y2="66" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="100" y="66" width="520" height="52" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="360.0" y="89.0" text-anchor="middle">2  Publish the DACPAC: diff against the live database, log the script, apply</text><text x="360.0" y="103.0" text-anchor="middle">changes that could lose data are refused; unknown objects are left alone</text><line x1="360.0" y1="118" x2="360.0" y2="134" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="100" y="134" width="520" height="40" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="360.0" y="158.0" text-anchor="middle">3  Ensure the service login (db_datareader + db_datawriter, own database only)</text><line x1="360.0" y1="174" x2="360.0" y2="190" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="100" y="190" width="520" height="52" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="360.0" y="213.0" text-anchor="middle">4  Verify the EF Core model matches the schema</text><text x="360.0" y="227.0" text-anchor="middle">a mismatch fails the release before the apps switch</text><line x1="360.0" y1="242" x2="360.0" y2="258" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="100" y="258" width="520" height="40" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="360.0" y="282.0" text-anchor="middle">5  Seed reference data per tenant (back-office admins, fund list)</text></svg><figcaption>Figure 2. db-deploy. Step 1 runs one database at a time; steps 2 to 4 run for the four databases in parallel, and a deadlock on a database is retried up to three more times because every step can be repeated.</figcaption></figure>
+<div class="callout"><b>Lesson from the rebuild test (Nov 2026):</b> creating all four databases at once on an empty server deadlocked and could exceed the default 30 second command timeout. Databases are now created one after the other with a 10 minute timeout, and each publish retries on a deadlock.</div>
+
+<h2>4. Rollback: choose by what went wrong</h2>
+<figure><svg viewBox="0 0 720 364" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#1d2433"><style>.lb{font-size:11px;fill:#475569;font-weight:600}</style><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker></defs><rect x="240" y="8" width="240" height="44" rx="8" fill="#eef2ff" stroke="#4338ca" stroke-width="1.6"/><text x="360.0" y="34.0" text-anchor="middle">Problem found after a release</text><line x1="360" y1="52" x2="360" y2="74" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><polygon points="360.0,74 500,114.0 360.0,154 220,114.0" fill="#fef3c7" stroke="#b45309" stroke-width="1.6"/><text x="360.0" y="111.0" text-anchor="middle">Does it involve the database?</text><text x="360.0" y="125.0" text-anchor="middle">(schema or data)</text><line x1="220" y1="114" x2="170" y2="114" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="196" y="108" class="lb">no</text><line x1="170" y1="114" x2="170" y2="170" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><line x1="500" y1="114" x2="555" y2="114" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="506" y="108" class="lb">yes</text><line x1="555" y1="114" x2="555" y2="170" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="30" y="170" width="280" height="70" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="170.0" y="195.0" text-anchor="middle">Rollback A: code only</text><text x="170.0" y="209.0" text-anchor="middle">Run Deploy to AWS with release = earlier id</text><text x="170.0" y="223.0" text-anchor="middle">(skips the build and the DB step)</text><polygon points="550.0,170 700,212.0 550.0,254 400,212.0" fill="#fef3c7" stroke="#b45309" stroke-width="1.6"/><text x="550.0" y="202.0" text-anchor="middle">Can the old code run on the</text><text x="550.0" y="216.0" text-anchor="middle">migrated schema?</text><text x="550.0" y="230.0" text-anchor="middle">(expand/contract rule)</text><line x1="400" y1="212" x2="310" y2="205" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="430" y="234" class="lb">yes</text><line x1="550" y1="254" x2="550" y2="278" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="558" y="268" class="lb">no, but data is fine</text><rect x="400" y="278" width="300" height="66" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="550.0" y="301.0" text-anchor="middle">Rollback B: fix forward</text><text x="550.0" y="315.0" text-anchor="middle">Ship a new release that corrects the schema</text><text x="550.0" y="329.0" text-anchor="middle">(expand first, remove in a later release)</text><line x1="400" y1="232" x2="310" y2="300" stroke="#475569" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#a)"/><text x="250" y="256" class="lb">no, data damaged</text><rect x="30" y="268" width="280" height="84" rx="8" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.6"/><text x="170.0" y="293.0" text-anchor="middle">Rollback C: restore data</text><text x="170.0" y="307.0" text-anchor="middle">Restore the predeploy snapshot to a new</text><text x="170.0" y="321.0" text-anchor="middle">instance and point the stack at it</text><text x="170.0" y="335.0" text-anchor="middle">(last resort: loses recent writes)</text></svg><figcaption>Figure 3. Rollback decision. Prefer A, then B; use C only when data was damaged.</figcaption></figure>
+<table>
+  <tr><th style="width:18%">Option</th><th style="width:42%">How</th><th>Notes</th></tr>
+  <tr><td><b>Automatic</b></td><td>The smoke test fails after the switch: the pipeline redeploys the previous release of the Lambdas, jobs and portals.</td><td>The database stays migrated, which is why changes must be backward compatible.</td></tr>
+  <tr><td><b>A. Code only</b></td><td><i>Actions, Deploy to AWS, Run workflow</i> with <code>release</code> set to an earlier id.</td><td>Skips the build and the DB step. Releases are kept 180 days, images for the last 30 releases.</td></tr>
+  <tr><td><b>B. Fix forward</b></td><td>Ship a new release whose DACPAC corrects the schema.</td><td>Normal path for schema problems; removals happen in a later release (contract step).</td></tr>
+  <tr><td><b>C. Restore data</b></td><td>Restore <code>omsonaws-predeploy-&lt;release&gt;</code> (or a point in time within 7 days) to a new RDS instance and point the stack at it.</td><td>Loses everything written since the snapshot. A deliberate decision; not automated.</td></tr>
+</table>
+
+<h2>5. Rules for schema changes</h2>
+<ol>
+  <li><b>Expand first:</b> add columns as nullable or with defaults, add tables and indexes; the old code keeps working.</li>
+  <li><b>Contract later:</b> drop or narrow only in a release after no running code uses it. The data-loss guard blocks it otherwise.</li>
+  <li>Never rename in one step: add the new, copy, switch, and drop the old across releases.</li>
+  <li>Releases from before the database split (single <code>AlphaOms</code> database) cannot be rolled back to; any release since the split can.</li>
+  <li>The EF model and the SQL project must change together; the verify step fails the release if they disagree.</li>
+</ol>
+
+<h2>6. Where to look</h2>
+<table>
+  <tr><td style="width:24%">Schema projects</td><td><code>db/sql/&lt;Database&gt;</code></td></tr>
+  <tr><td>Deploy task</td><td><code>db/Oms.DbDeploy/Program.cs</code>; logs in CloudWatch <code>/omsonaws/ecs</code> (stream <code>db-deploy/...</code>)</td></tr>
+  <tr><td>Pipeline</td><td><code>.github/workflows/deploy.yml</code>, <code>infra/scripts/release.sh</code> (snapshot-db, run-task, deploy-stack)</td></tr>
+  <tr><td>Re-run only the DB step</td><td><i>Actions, Run batch job</i> can re-run <code>db-deploy</code></td></tr>
+</table>
+
+</body></html>

@@ -1,0 +1,54 @@
+<div class="cover">
+  <h1>Database deployment and rollback</h1>
+  <div class="sub">How schema changes reach the four SQL Server databases, what protects each release, and how to undo one</div>
+  <div class="meta">
+    <div>Databases<b>OmsAuth, OmsKyc, OmsCash, OmsOrders</b></div>
+    <div>Engine<b>RDS SQL Server Express</b></div>
+    <div>Mechanism<b>SQL projects, DACPAC</b></div>
+    <div>Live release<b>c1ba51e4916f</b></div>
+  </div>
+</div>
+
+<h2>1. Strategy in brief</h2>
+<ul>
+  <li><b>Schema is code.</b> Each microservice database has a SQL database project (<code>db/sql/&lt;Database&gt;</code>) built into a DACPAC. EF Core is used for data access only, and there are no stored procedures.</li>
+  <li><b>Declarative, not scripted.</b> The <code>db-deploy</code> task compares the DACPAC with the live database, logs the generated script and applies only the difference. A change that could lose data (dropping a column, narrowing a type) is refused; objects the project does not know are left alone.</li>
+  <li><b>Database first, apps second.</b> The new schema is applied while the apps still run the previous release, so every change must be backward compatible (expand/contract). The apps switch only after the database step succeeds.</li>
+  <li><b>Safety net before every release.</b> A manual RDS snapshot <code>omsonaws-predeploy-&lt;release&gt;</code> is taken first (newest 3 kept), on top of 7-day automated backups and deletion protection.</li>
+  <li><b>Fail closed.</b> If <code>db-deploy</code> fails, the pipeline stops and the apps stay on the old release. A schema/EF-model check also fails the release before the apps switch.</li>
+  <li><b>Fresh environment.</b> On an empty server the same task creates the databases, applies the schema and seeds only reference data (back-office admins, funds); there is no customer data.</li>
+</ul>
+
+<h2>2. Deployment flow</h2>
+<figure>@@SVG1@@<figcaption>Figure 1. Release pipeline (deploy.yml, release.sh). The red boxes are the automatic safeguards.</figcaption></figure>
+
+<h2 class="pb">3. What the db-deploy task does</h2>
+<figure>@@SVG2@@<figcaption>Figure 2. db-deploy. Step 1 runs one database at a time; steps 2 to 4 run for the four databases in parallel, and a deadlock on a database is retried up to three more times because every step can be repeated.</figcaption></figure>
+<div class="callout"><b>Lesson from the rebuild test (Nov 2026):</b> creating all four databases at once on an empty server deadlocked and could exceed the default 30 second command timeout. Databases are now created one after the other with a 10 minute timeout, and each publish retries on a deadlock.</div>
+
+<h2>4. Rollback: choose by what went wrong</h2>
+<figure>@@SVG3@@<figcaption>Figure 3. Rollback decision. Prefer A, then B; use C only when data was damaged.</figcaption></figure>
+<table>
+  <tr><th style="width:18%">Option</th><th style="width:42%">How</th><th>Notes</th></tr>
+  <tr><td><b>Automatic</b></td><td>The smoke test fails after the switch: the pipeline redeploys the previous release of the Lambdas, jobs and portals.</td><td>The database stays migrated, which is why changes must be backward compatible.</td></tr>
+  <tr><td><b>A. Code only</b></td><td><i>Actions, Deploy to AWS, Run workflow</i> with <code>release</code> set to an earlier id.</td><td>Skips the build and the DB step. Releases are kept 180 days, images for the last 30 releases.</td></tr>
+  <tr><td><b>B. Fix forward</b></td><td>Ship a new release whose DACPAC corrects the schema.</td><td>Normal path for schema problems; removals happen in a later release (contract step).</td></tr>
+  <tr><td><b>C. Restore data</b></td><td>Restore <code>omsonaws-predeploy-&lt;release&gt;</code> (or a point in time within 7 days) to a new RDS instance and point the stack at it.</td><td>Loses everything written since the snapshot. A deliberate decision; not automated.</td></tr>
+</table>
+
+<h2>5. Rules for schema changes</h2>
+<ol>
+  <li><b>Expand first:</b> add columns as nullable or with defaults, add tables and indexes; the old code keeps working.</li>
+  <li><b>Contract later:</b> drop or narrow only in a release after no running code uses it. The data-loss guard blocks it otherwise.</li>
+  <li>Never rename in one step: add the new, copy, switch, and drop the old across releases.</li>
+  <li>Releases from before the database split (single <code>AlphaOms</code> database) cannot be rolled back to; any release since the split can.</li>
+  <li>The EF model and the SQL project must change together; the verify step fails the release if they disagree.</li>
+</ol>
+
+<h2>6. Where to look</h2>
+<table>
+  <tr><td style="width:24%">Schema projects</td><td><code>db/sql/&lt;Database&gt;</code></td></tr>
+  <tr><td>Deploy task</td><td><code>db/Oms.DbDeploy/Program.cs</code>; logs in CloudWatch <code>/omsonaws/ecs</code> (stream <code>db-deploy/...</code>)</td></tr>
+  <tr><td>Pipeline</td><td><code>.github/workflows/deploy.yml</code>, <code>infra/scripts/release.sh</code> (snapshot-db, run-task, deploy-stack)</td></tr>
+  <tr><td>Re-run only the DB step</td><td><i>Actions, Run batch job</i> can re-run <code>db-deploy</code></td></tr>
+</table>
