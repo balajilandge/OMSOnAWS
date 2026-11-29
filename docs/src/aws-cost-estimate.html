@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Estimated AWS monthly bill</title>
+<style>
+  @page { size: A4; margin: 14mm 13mm 15mm 13mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1d2433; font-size: 9.8pt; line-height: 1.42; margin: 0; background: #fff; }
+  h1 { font-size: 23pt; margin: 0 0 4px; }
+  h2 { font-size: 13.5pt; margin: 18px 0 8px; padding-bottom: 4px; border-bottom: 2px solid #0f766e; break-after: avoid; }
+  h3 { font-size: 10.8pt; margin: 12px 0 6px; break-after: avoid; }
+  p { margin: 0 0 7px; }
+  ul, ol { margin: 0 0 7px; padding-left: 18px; } li { margin-bottom: 2px; }
+  code { font-family: Consolas, monospace; font-size: 8.5pt; background: #f1f3f6; padding: 0 3px; border-radius: 3px; }
+  table { width: 100%; border-collapse: collapse; margin: 5px 0 11px; font-size: 8.8pt; }
+  th, td { border: 1px solid #d9dee7; padding: 4px 6px; text-align: left; vertical-align: top; }
+  th { background: #f1f3f6; font-weight: 600; }
+  tr { break-inside: avoid; }
+  .cover { border-left: 6px solid #0f766e; padding: 6px 0 6px 16px; margin-bottom: 14px; }
+  .sub { color: #5b6475; font-size: 11pt; }
+  .meta { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0 4px; }
+  .meta div { background: #f1f3f6; border-radius: 6px; padding: 6px 9px; font-size: 8.4pt; color: #5b6475; }
+  .meta b { display: block; font-size: 10.2pt; color: #1d2433; }
+  .callout { background: #e6f4f2; border-radius: 6px; padding: 9px 12px; margin: 8px 0 12px; }
+  .layer { break-after: avoid; }
+  .pb { break-before: page; }
+  .layer td { background: #e6f4f2; font-weight: 700; color: #0f766e; }
+  .svc { font-weight: 600; white-space: nowrap; }
+  .small { font-size: 8.4pt; color: #5b6475; }
+  .keep { break-inside: avoid; }
+  .tag { display: inline-block; font-size: 7.8pt; padding: 0 5px; border-radius: 8px; background: #eef2ff; color: #3730a3; margin-right: 2px; white-space: nowrap; }
+  .no { color: #b91c1c; font-weight: 600; } .later { color: #92400e; font-weight: 600; }
+  svg { width: 100%; height: auto; display: block; margin: 6px 0 10px; }
+  figure { margin: 0 0 8px; break-inside: avoid; } figcaption { font-size: 8.4pt; color: #5b6475; }
+  td, th { vertical-align: top; }
+</style>
+</head>
+<body>
+<div class="cover">
+  <h1>Estimated AWS bill for one month</h1>
+  <div class="sub">What the current OMS setup costs at 100 customer registrations and 10,000 orders a day, with the background jobs running</div>
+  <div class="meta">
+    <div>Estimate<b>about $119.95 / month</b></div>
+    <div>Range<b>$88.43 to $161.93</b></div>
+    <div>Region<b>us-east-1, on-demand prices</b></div>
+    <div>Workload<b>300,000 orders, 3,000 registrations</b></div>
+  </div>
+</div>
+
+<div class="callout"><b>Read this as an estimate, not a quote.</b> The usage numbers (API calls per order, message counts, run times) are assumptions listed in section 2; the unit prices are AWS list prices for us-east-1, listed in section 8, and a few of them could not be checked against AWS directly. Change an assumption in <code>docs/src/gen_costdoc.py</code> and re-run to get a new estimate. SMS delivery and the AI assistant are <b>not</b> in these numbers (section 7).</div>
+
+<h2>1. Summary</h2>
+<table>
+  <tr><th style="width:42%">Item</th><th>Monthly cost</th></tr>
+  <tr><td><b>Expected total, list price</b></td><td><b>$119.95</b></td></tr>
+  <tr><td>of which fixed (runs all month, whatever the traffic)</td><td>$59.68 (50%)</td></tr>
+  <tr><td>of which varies with orders and registrations</td><td>$60.27 (50%)</td></tr>
+  <tr><td>Always-free allowances that may apply (Lambda, CloudFront, SQS, alarms, logs, X-Ray)</td><td>about $23.43 less</td></tr>
+  <tr><td>Bastion switched off (<code>BastionState = Disabled</code>)</td><td>$8.09 less</td></tr>
+  <tr><td>Cost per 1,000 orders (all included)</td><td>$0.40</td></tr>
+</table>
+<p>In plain terms: the environment costs about <b>$59.68 a month just to exist</b> (database, network endpoints, firewall, secrets) and about <b>$60.27 more</b> to carry 10,000 orders a day. The background jobs are almost free: scheduled Fargate runs cost about $1.14 a month because each task runs for a minute or two and stops.</p>
+
+<h2 class="pb">2. What was assumed</h2>
+<table>
+  <tr><th style="width:36%">Assumption</th><th>Value</th></tr>
+  <tr><td>Registrations (KYC)</td><td>100 a day = 3,000 a month; about 30 API calls each (register, verify mobile, KYC form, status) and 8 messages (events, SMS requests)</td></tr>
+  <tr><td>Orders</td><td>10,000 a day = 300,000 a month, split evenly: half fund orders (buy or sell), half cash requests (deposits and withdrawals)</td></tr>
+  <tr><td>API calls</td><td>12 per fund order and 8 per cash request (sign-in share, lists, the order itself, status refreshes), plus 10% for back office and chat: <b>3.4 million</b> a month</td></tr>
+  <tr><td>Messages between services</td><td>5 per fund order (reserve, reserved, capture, captured, SMS request), 1 per cash request: <b>0.92 million</b> a month</td></tr>
+  <tr><td>Portal visits</td><td>one session per 3 orders (100,000 sessions), 40 cached file requests and 0.5 MB each: 7.4 million HTTPS requests, about 59 GB out</td></tr>
+  <tr><td>Lambda</td><td>1 GB memory; 150 ms per API call and per event; the four 5-minute sweeps run 0.5 s each</td></tr>
+  <tr><td>Background jobs</td><td>ANB deposits and withdrawals every 30 minutes, APX sync hourly (about 417 orders per run); Fargate 0.25 vCPU / 0.5 GB; one to two minutes per run</td></tr>
+  <tr><td>Releases</td><td>15 a month, each with a 10-minute db-deploy task (2 vCPU / 4 GB) and a pre-deploy snapshot (newest 3 kept)</td></tr>
+  <tr><td>Setup as built</td><td>db.t3.micro SQL Server Express (single AZ, 20 GB), 3 interface endpoints in one AZ, WAF with 4 rules, 9 secrets, 20 alarms, 14-day logs, X-Ray tracing of writes, failures, events and jobs, bastion enabled (the default)</td></tr>
+</table>
+
+<h2>3. Cost by service</h2>
+<figure><svg viewBox="0 0 720 580" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#1d2433"><style>.lb2{font-size:11.5px}</style><text x="212" y="45" text-anchor="end" class="lb2">VPC interface endpoints (3)</text><rect x="220" y="30" width="330.0" height="20" rx="3" fill="#1d4ed8"/><text x="558.0" y="45" class="lb2">$22.09</text><text x="212" y="75" text-anchor="end" class="lb2">RDS SQL Server Express</text><rect x="220" y="60" width="239.9" height="20" rx="3" fill="#1d4ed8"/><text x="467.9" y="75" class="lb2">$16.06</text><text x="212" y="105" text-anchor="end" class="lb2">AWS WAF</text><rect x="220" y="90" width="200.8" height="20" rx="3" fill="#c2410c"/><text x="428.8" y="105" class="lb2">$13.44</text><text x="212" y="135" text-anchor="end" class="lb2">Amazon CloudFront</text><rect x="220" y="120" width="190.9" height="20" rx="3" fill="#c2410c"/><text x="418.9" y="135" class="lb2">$12.78</text><text x="212" y="165" text-anchor="end" class="lb2">Lambda: API functions</text><rect x="220" y="150" width="137.1" height="20" rx="3" fill="#c2410c"/><text x="365.1" y="165" class="lb2">$9.18</text><text x="212" y="195" text-anchor="end" class="lb2">AWS X-Ray</text><rect x="220" y="180" width="113.8" height="20" rx="3" fill="#c2410c"/><text x="341.8" y="195" class="lb2">$7.62</text><text x="212" y="225" text-anchor="end" class="lb2">DynamoDB on demand</text><rect x="220" y="210" width="99.6" height="20" rx="3" fill="#c2410c"/><text x="327.6" y="225" class="lb2">$6.67</text><text x="212" y="255" text-anchor="end" class="lb2">RDS storage and snapshots</text><rect x="220" y="240" width="76.9" height="20" rx="3" fill="#1d4ed8"/><text x="304.9" y="255" class="lb2">$5.15</text><text x="212" y="285" text-anchor="end" class="lb2">Bastion EC2 (optional)</text><rect x="220" y="270" width="66.3" height="20" rx="3" fill="#1d4ed8"/><text x="294.3" y="285" class="lb2">$4.44</text><text x="212" y="315" text-anchor="end" class="lb2">Public IPv4 addresses</text><rect x="220" y="300" width="59.9" height="20" rx="3" fill="#1d4ed8"/><text x="287.9" y="315" class="lb2">$4.01</text><text x="212" y="345" text-anchor="end" class="lb2">Secrets Manager</text><rect x="220" y="330" width="53.8" height="20" rx="3" fill="#1d4ed8"/><text x="281.8" y="345" class="lb2">$3.60</text><text x="212" y="375" text-anchor="end" class="lb2">API Gateway (HTTP API)</text><rect x="220" y="360" width="50.8" height="20" rx="3" fill="#c2410c"/><text x="278.8" y="375" class="lb2">$3.40</text><text x="212" y="405" text-anchor="end" class="lb2">Lambda: events and sweeps</text><rect x="220" y="390" width="41.7" height="20" rx="3" fill="#c2410c"/><text x="269.7" y="405" class="lb2">$2.79</text><text x="212" y="435" text-anchor="end" class="lb2">ECR and S3</text><rect x="220" y="420" width="34.8" height="20" rx="3" fill="#1d4ed8"/><text x="262.8" y="435" class="lb2">$2.33</text><text x="212" y="465" text-anchor="end" class="lb2">CloudWatch Logs</text><rect x="220" y="450" width="32.0" height="20" rx="3" fill="#c2410c"/><text x="260.0" y="465" class="lb2">$2.14</text><text x="212" y="495" text-anchor="end" class="lb2">CloudWatch alarms</text><rect x="220" y="480" width="29.9" height="20" rx="3" fill="#1d4ed8"/><text x="257.9" y="495" class="lb2">$2.00</text><text x="212" y="525" text-anchor="end" class="lb2">ECS Fargate</text><rect x="220" y="510" width="17.0" height="20" rx="3" fill="#c2410c"/><text x="245.0" y="525" class="lb2">$1.14</text><text x="212" y="555" text-anchor="end" class="lb2">Amazon SQS</text><rect x="220" y="540" width="16.6" height="20" rx="3" fill="#c2410c"/><text x="244.6" y="555" class="lb2">$1.11</text><rect x="470" y="520" width="12" height="12" fill="#1d4ed8"/><text x="488" y="530" class="lb2">fixed (runs all month)</text><rect x="470" y="540" width="12" height="12" fill="#c2410c"/><text x="488" y="550" class="lb2">varies with volume</text></svg><figcaption>Figure 1. Estimated monthly cost by service (list price). Blue items cost the same whatever the traffic.</figcaption></figure>
+<table>
+  <tr><th style="width:24%">Service</th><th>How it was calculated</th><th style="width:13%;text-align:right">Monthly</th></tr>
+  <tr><td><b>RDS SQL Server Express</b></td><td>db.t3.micro, single AZ: 730 h x $0.022</td><td style="text-align:right"><b>$16.06</b></td></tr><tr><td><b>RDS storage and snapshots</b></td><td>20 GB gp2 x $0.115 + 3 pre-deploy snapshots (about 10 GB each) x $0.095</td><td style="text-align:right"><b>$5.15</b></td></tr><tr><td><b>VPC interface endpoints (3)</b></td><td>SQS, X-Ray, DynamoDB: 3 x 730 h x $0.01 + 18.6 GB processed</td><td style="text-align:right"><b>$22.09</b></td></tr><tr><td><b>Public IPv4 addresses</b></td><td>bastion 730 h x $0.005 + job tasks 72 h</td><td style="text-align:right"><b>$4.01</b></td></tr><tr><td><b>Bastion EC2 (optional)</b></td><td>t3.nano 730 h x $0.0052 + 8 GB EBS</td><td style="text-align:right"><b>$4.44</b></td></tr><tr><td><b>AWS WAF</b></td><td>web ACL $5 + 4 rules/groups $4 + 7.4 M requests x $0.6/M</td><td style="text-align:right"><b>$13.44</b></td></tr><tr><td><b>Amazon CloudFront</b></td><td>7.4 M HTTPS requests + 59 GB out + 4.0 M function runs</td><td style="text-align:right"><b>$12.78</b></td></tr><tr><td><b>Lambda: API functions</b></td><td>3.40 M calls x $0.2/M + 510 k GB-s (150 ms, 1 GB)</td><td style="text-align:right"><b>$9.18</b></td></tr><tr><td><b>Lambda: events and sweeps</b></td><td>0.96 M runs, 156 k GB-s</td><td style="text-align:right"><b>$2.79</b></td></tr><tr><td><b>API Gateway (HTTP API)</b></td><td>3.40 M requests x $1.0/M</td><td style="text-align:right"><b>$3.40</b></td></tr><tr><td><b>DynamoDB on demand</b></td><td>rate limiter 3 writes per request: 10.2 M write units x $0.625/M + SMS log</td><td style="text-align:right"><b>$6.67</b></td></tr><tr><td><b>Amazon SQS</b></td><td>0.92 M messages x 3 requests x $0.4/M</td><td style="text-align:right"><b>$1.11</b></td></tr><tr><td><b>ECS Fargate</b></td><td>jobs 72 h x $0.0123 + db-deploy 2.5 h x $0.0987</td><td style="text-align:right"><b>$1.14</b></td></tr><tr><td><b>ECR and S3</b></td><td>2 repos x 30 images (about 15 GB) + 6 months of release files (about 23 GB) + portals</td><td style="text-align:right"><b>$2.33</b></td></tr><tr><td><b>Secrets Manager</b></td><td>9 secrets x $0.4</td><td style="text-align:right"><b>$3.60</b></td></tr><tr><td><b>CloudWatch alarms</b></td><td>20 alarms x $0.1</td><td style="text-align:right"><b>$2.00</b></td></tr><tr><td><b>CloudWatch Logs</b></td><td>4.2 GB ingested x $0.5 + 14-day storage</td><td style="text-align:right"><b>$2.14</b></td></tr><tr><td><b>AWS X-Ray</b></td><td>1.62 M traces kept (writes, failures, events, jobs) x $5.0/M</td><td style="text-align:right"><b>$7.62</b></td></tr><tr><td><b>Amazon SNS, EventBridge Scheduler</b></td><td>alarm mails and about 40 k schedule runs: inside the free allowance</td><td style="text-align:right"><b>$0.00</b></td></tr>
+  <tr><td><b>Total</b></td><td></td><td style="text-align:right"><b>$119.95</b></td></tr>
+</table>
+
+<h2 class="pb">4. How the cost grows with volume</h2>
+<figure><svg viewBox="0 0 720 262" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#1d2433"><style>.lb2{font-size:11.5px}</style><rect x="70" y="193.2" width="90" height="36.8" fill="#1d4ed8"/><rect x="70" y="171.5" width="90" height="21.7" fill="#c2410c"/><text x="115" y="163.5" text-anchor="middle" class="lb2" style="font-weight:700">$94.69</text><text x="115" y="250" text-anchor="middle" class="lb2">5,000 orders/day</text><rect x="230" y="193.1" width="90" height="36.9" fill="#1d4ed8"/><rect x="230" y="155.8" width="90" height="37.3" fill="#c2410c"/><text x="275" y="147.8" text-anchor="middle" class="lb2" style="font-weight:700">$119.95</text><text x="275" y="250" text-anchor="middle" class="lb2">10,000 orders/day</text><rect x="390" y="192.9" width="90" height="37.1" fill="#1d4ed8"/><rect x="390" y="124.3" width="90" height="68.6" fill="#c2410c"/><text x="435" y="116.3" text-anchor="middle" class="lb2" style="font-weight:700">$170.95</text><text x="435" y="250" text-anchor="middle" class="lb2">20,000 orders/day</text><rect x="550" y="192.4" width="90" height="37.6" fill="#1d4ed8"/><rect x="550" y="30.0" width="90" height="162.4" fill="#c2410c"/><text x="595" y="22.0" text-anchor="middle" class="lb2" style="font-weight:700">$323.49</text><text x="595" y="250" text-anchor="middle" class="lb2">50,000 orders/day</text><rect x="20" y="20" width="12" height="12" fill="#1d4ed8"/><text x="38" y="30" class="lb2">fixed</text><rect x="20" y="40" width="12" height="12" fill="#c2410c"/><text x="38" y="50" class="lb2">varies with volume</text></svg><figcaption>Figure 2. The same setup at half, one, two and five times the volume (registrations scale with orders).</figcaption></figure>
+<table>
+  <tr><th>Orders</th><th style="text-align:right">Fixed</th><th style="text-align:right">Varies</th><th style="text-align:right">Total</th><th style="text-align:right">Per 1,000 orders</th></tr>
+  <tr><td>5,000 per day (50 registrations)</td><td style="text-align:right">$59.58</td><td style="text-align:right">$35.11</td><td style="text-align:right"><b>$94.69</b></td><td style="text-align:right">$0.63</td></tr><tr><td>10,000 per day (100 registrations)</td><td style="text-align:right">$59.68</td><td style="text-align:right">$60.27</td><td style="text-align:right"><b>$119.95</b></td><td style="text-align:right">$0.40</td></tr><tr><td>20,000 per day (200 registrations)</td><td style="text-align:right">$60.01</td><td style="text-align:right">$110.94</td><td style="text-align:right"><b>$170.95</b></td><td style="text-align:right">$0.28</td></tr><tr><td>50,000 per day (500 registrations)</td><td style="text-align:right">$60.86</td><td style="text-align:right">$262.63</td><td style="text-align:right"><b>$323.49</b></td><td style="text-align:right">$0.22</td></tr>
+</table>
+<p>The fixed part dominates, so the cost per order falls as volume rises. The model keeps the same database instance at every volume; section 6 explains why that stops being realistic well before five times the volume.</p>
+
+<h2>5. Where the money goes</h2>
+<ul>
+  <li><b>Network endpoints ($22.09):</b> three interface endpoints (SQS, X-Ray, DynamoDB) cost about $7.30 each all month. They exist so the VPC functions can reach those services without a NAT gateway (which would cost more).</li>
+  <li><b>Database ($21.21):</b> the smallest SQL Server instance plus storage and snapshots. Together with the endpoints it is about a third of the bill, and it does not grow with traffic until the instance is replaced.</li>
+  <li><b>Firewall and CDN ($26.22):</b> priced per request. They look at every request, including the cached portal files, which is why they cost more than API Gateway and Lambda together.</li>
+  <li><b>Rate limiting ($6.67):</b> three DynamoDB writes per API call. It protects the system and is cheap at this volume.</li>
+  <li><b>Background jobs:</b> the three scheduled jobs and the 5-minute sweeps together stay under $1.64 a month. They are not a cost driver.</li>
+</ul>
+
+<h2 class="pb">6. Risks to the estimate (and to the system)</h2>
+<table>
+  <tr><th style="width:28%">Risk</th><th>What it means</th></tr>
+  <tr><td><b>Database size limit</b></td><td>SQL Server Express allows 10 GB per database. At roughly 4 KB per order (order, saga log, outbox and inbox rows) the Orders database grows about 0.6 to 1 GB a month at this volume, so it could reach the limit in about a year unless old outbox, inbox and saga rows are archived. I did not find a clean-up job for those tables in the code. Standard edition removes the limit but costs far more.</td></tr>
+  <tr><td><b>Instance memory and CPU</b></td><td>db.t3.micro has 1 GB of memory. At 10,000 orders a day, with the hourly APX run executing hundreds of orders in one go, it will be tight (the pipeline's own notes already say to revisit it if memory stays near zero). Each size step roughly doubles the instance price: about +$16.06 for db.t3.small, +$48.18 for db.t3.medium. T3 instances also charge for CPU credits used above the baseline ($0.144 per vCPU-hour).</td></tr>
+  <tr><td><b>Single AZ</b></td><td>No Multi-AZ on Express: an AZ outage takes the database down. Multi-AZ needs Standard edition, a large cost step.</td></tr>
+  <tr><td><b>Assumed usage</b></td><td>If a typical order needs twice the API calls assumed here (about 10), most of the variable cost roughly doubles. The sensitivity table shows the trend.</td></tr>
+</table>
+
+<h2>7. Not included</h2>
+<table>
+  <tr><th style="width:28%">Item</th><th>Why it matters</th></tr>
+  <tr><td><b>SMS delivery</b></td><td>The SMS gateway is a placeholder (simulated), so it costs nothing today. With a real provider, every confirmation and sign-in code is billed per message. Fund orders alone would send about 150,000 confirmations a month plus sign-in codes; at an illustrative $0.01 to $0.05 per SMS that is $1,500.00 to $7,500.00 <b>before</b> sign-in codes. This will likely be larger than the whole AWS bill, so check the provider price per message for your country.</td></tr>
+  <tr><td><b>Amazon Bedrock (chat)</b></td><td>The assistant is simulated today. When switched on, it is billed per input and output token; the cost depends on how many conversations customers start.</td></tr>
+  <tr><td><b>Tax, support plan, domain</b></td><td>No VAT or sales tax, no AWS Support plan, and no custom domain or certificate costs (the portals use CloudFront domains).</td></tr>
+  <tr><td><b>Dev or test copies</b></td><td>A second environment (staging) would add its own fixed part of about $59.68.</td></tr>
+</table>
+
+<h2 class="pb">8. Ways to lower the bill</h2>
+<ul>
+  <li><b>Switch the bastion off</b> when nobody needs SSMS: saves about $8.09 a month (set <code>BastionState = Disabled</code>).</li>
+  <li><b>Use the always-free allowances:</b> if the account has no other workloads, about $23.43 of the bill is covered.</li>
+  <li><b>Scale the WAF with intent:</b> the WAF costs about $13.44, mostly per request; keep it, but avoid adding paid rule groups (Bot Control and similar cost much more).</li>
+  <li><b>Reduce log volume:</b> lower the Lambda log level if logs grow; ingestion is $0.50 per GB.</li>
+  <li><b>Savings that need a design change:</b> dropping the interface endpoints means a NAT gateway (more expensive), so the current choice is the cheaper one for this design.</li>
+</ul>
+
+<h2>9. Prices used and how they were checked</h2>
+<table>
+  <tr><th style="width:34%">Unit price (us-east-1)</th><th>Basis</th></tr>
+  <tr><td>AWS WAF: $5 per web ACL, $1 per rule or rule group, $0.60 per million requests</td><td>Checked on the <a href="https://aws.amazon.com/waf/pricing">AWS WAF pricing page</a>.</td></tr>
+  <tr><td>DynamoDB on-demand writes: $0.625 per million</td><td>Reported by several sources after the late-2024 price cut (<a href="https://aws.amazon.com/dynamodb/pricing/on-demand">AWS page</a>); the older price was $1.25, which would add about $6.37.</td></tr>
+  <tr><td>X-Ray: $5 per million traces recorded, first 100,000 free</td><td>Matches AWS's <a href="https://aws.amazon.com/cloudwatch/pricing/">CloudWatch pricing page</a> examples.</td></tr>
+  <tr><td>RDS SQL Server Express db.t3.micro: $0.022 per hour</td><td><b>Not confirmed.</b> Taken from a third-party summary of the AWS price list; sources gave $0.022 and an implied $0.038. At $0.038 the bill rises by about $11.68. Check the <a href="https://aws.amazon.com/rds/sqlserver/pricing/">RDS SQL Server pricing page</a>.</td></tr>
+  <tr><td>Lambda, API Gateway, SQS, CloudFront, Fargate, ECR, S3, Secrets Manager, CloudWatch, interface endpoints, IPv4, EC2, EBS</td><td>Standard published list prices as I know them; not re-checked online for this document. Confirm in the AWS Pricing Calculator before budgeting.</td></tr>
+</table>
+<p class="small">Regenerate: <code>python docs/src/gen_costdoc.py</code>, then <code>docs/build-docs.ps1</code>. Source of the setup facts: <code>infra/gen_stack.py</code>, <code>api/Oms.Core</code>, <code>jobs/Oms.Jobs</code>.</p>
+
+</body></html>

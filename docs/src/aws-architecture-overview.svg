@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 1060" width="1800" height="1060">
+<style>text{font-family:"Segoe UI",Arial,sans-serif;fill:#1d2433}.t{font-size:18px;font-weight:700}.s{font-size:15px;fill:#374151}.reg{font-size:14px;font-weight:700;fill:#4b5563;letter-spacing:.6px}.h{font-size:32px;font-weight:700}.sub{font-size:16px;fill:#4b5563}.num{font-size:14px;font-weight:700;fill:#fff}.lbl{font-size:14px;font-weight:600;fill:#1e3a8a;paint-order:stroke;stroke:#fff;stroke-width:4px}</style>
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#374151"/></marker></defs>
+<rect width="1800" height="1060" fill="#ffffff"/>
+<text x="30" y="46" class="h">OMS on AWS: high-level architecture</text>
+<text x="30" y="76" class="sub">Multi-tenant fund order management for two tenants (ALC and ARC) on AWS us-east-1 · numbers 1 to 6 follow a request from the browser to the data · dashed boxes are placeholders</text>
+<rect x="30" y="100" width="220" height="500" rx="16" fill="#fbfcfe" stroke="#94a3b8" stroke-width="1.8" stroke-dasharray="9 6"/>
+<text x="46" y="126" class="reg">USERS</text>
+<rect x="50" y="140" width="180" height="110" rx="12" fill="#eef2ff" stroke="#4338ca" stroke-width="2"/>
+<text x="140.0" y="168" class="t" text-anchor="middle">Customers</text>
+<text x="140.0" y="194" class="s" text-anchor="middle">customer portal</text>
+<text x="140.0" y="216" class="s" text-anchor="middle">orders, cash, chat</text>
+<rect x="50" y="280" width="180" height="110" rx="12" fill="#eef2ff" stroke="#4338ca" stroke-width="2"/>
+<text x="140.0" y="308" class="t" text-anchor="middle">Prospects</text>
+<text x="140.0" y="334" class="s" text-anchor="middle">onboarding portal</text>
+<text x="140.0" y="356" class="s" text-anchor="middle">register, KYC</text>
+<rect x="50" y="420" width="180" height="110" rx="12" fill="#eef2ff" stroke="#4338ca" stroke-width="2"/>
+<text x="140.0" y="448" class="t" text-anchor="middle">Back-office staff</text>
+<text x="140.0" y="474" class="s" text-anchor="middle">back-office portal</text>
+<text x="140.0" y="496" class="s" text-anchor="middle">review, administer</text>
+<rect x="290" y="100" width="270" height="500" rx="16" fill="#fbfcfe" stroke="#94a3b8" stroke-width="1.8" stroke-dasharray="9 6"/>
+<text x="306" y="126" class="reg">EDGE</text>
+<rect x="310" y="140" width="230" height="190" rx="12" fill="#f3e8ff" stroke="#7e22ce" stroke-width="2"/>
+<text x="425.0" y="168" class="t" text-anchor="middle">AWS WAF + CloudFront</text>
+<text x="425.0" y="194" class="s" text-anchor="middle">6 portal URLs</text>
+<text x="425.0" y="216" class="s" text-anchor="middle">(ALC and ARC)</text>
+<text x="425.0" y="238" class="s" text-anchor="middle">HTTPS, caching</text>
+<text x="425.0" y="260" class="s" text-anchor="middle">sets the tenant header</text>
+<rect x="310" y="400" width="230" height="130" rx="12" fill="#ecfdf5" stroke="#047857" stroke-width="2"/>
+<text x="425.0" y="428" class="t" text-anchor="middle">Amazon S3</text>
+<text x="425.0" y="454" class="s" text-anchor="middle">Angular portals</text>
+<text x="425.0" y="476" class="s" text-anchor="middle">(static files)</text>
+<rect x="600" y="100" width="210" height="500" rx="16" fill="#fbfcfe" stroke="#94a3b8" stroke-width="1.8" stroke-dasharray="9 6"/>
+<text x="616" y="126" class="reg">API</text>
+<rect x="620" y="230" width="170" height="150" rx="12" fill="#f3e8ff" stroke="#7e22ce" stroke-width="2"/>
+<text x="705.0" y="258" class="t" text-anchor="middle">API Gateway</text>
+<text x="705.0" y="284" class="s" text-anchor="middle">one HTTP API</text>
+<text x="705.0" y="306" class="s" text-anchor="middle">/api/{service}</text>
+<rect x="850" y="100" width="430" height="500" rx="16" fill="#fbfcfe" stroke="#94a3b8" stroke-width="1.8" stroke-dasharray="9 6"/>
+<text x="866" y="126" class="reg">AWS LAMBDA MICROSERVICES</text>
+<rect x="870" y="140" width="190" height="100" rx="12" fill="#fff4e5" stroke="#c2410c" stroke-width="2"/>
+<text x="965.0" y="168" class="t" text-anchor="middle">Auth</text>
+<text x="965.0" y="194" class="s" text-anchor="middle">sign-in, MFA, JWT</text>
+<rect x="1070" y="140" width="190" height="100" rx="12" fill="#fff4e5" stroke="#c2410c" stroke-width="2"/>
+<text x="1165.0" y="168" class="t" text-anchor="middle">KYC</text>
+<text x="1165.0" y="194" class="s" text-anchor="middle">KYC applications</text>
+<rect x="870" y="260" width="190" height="100" rx="12" fill="#fff4e5" stroke="#c2410c" stroke-width="2"/>
+<text x="965.0" y="288" class="t" text-anchor="middle">Cash</text>
+<text x="965.0" y="314" class="s" text-anchor="middle">accounts, ledger</text>
+<rect x="1070" y="260" width="190" height="100" rx="12" fill="#fff4e5" stroke="#c2410c" stroke-width="2"/>
+<text x="1165.0" y="288" class="t" text-anchor="middle">Fund Orders</text>
+<text x="1165.0" y="314" class="s" text-anchor="middle">orders, order saga</text>
+<rect x="870" y="380" width="190" height="100" rx="12" fill="#fff4e5" stroke="#c2410c" stroke-width="2"/>
+<text x="965.0" y="408" class="t" text-anchor="middle">Notify</text>
+<text x="965.0" y="434" class="s" text-anchor="middle">SMS messages</text>
+<rect x="1070" y="380" width="190" height="100" rx="12" fill="#fff4e5" stroke="#c2410c" stroke-width="2"/>
+<text x="1165.0" y="408" class="t" text-anchor="middle">Chat</text>
+<text x="1165.0" y="434" class="s" text-anchor="middle">customer assistant</text>
+<rect x="870" y="500" width="190" height="80" rx="12" fill="#f3f4f6" stroke="#6b7280" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="965.0" y="528" class="t" text-anchor="middle">SMS gateway</text>
+<rect x="1070" y="500" width="190" height="80" rx="12" fill="#f3f4f6" stroke="#6b7280" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="1165.0" y="528" class="t" text-anchor="middle">Amazon Bedrock</text>
+<rect x="1330" y="100" width="440" height="500" rx="16" fill="#fbfcfe" stroke="#94a3b8" stroke-width="1.8" stroke-dasharray="9 6"/>
+<text x="1346" y="126" class="reg">DATA AND MESSAGING</text>
+<rect x="1350" y="140" width="400" height="115" rx="12" fill="#e0ecff" stroke="#1d4ed8" stroke-width="2"/>
+<text x="1550.0" y="168" class="t" text-anchor="middle">Amazon RDS SQL Server</text>
+<text x="1550.0" y="194" class="s" text-anchor="middle">one database per service</text>
+<text x="1550.0" y="216" class="s" text-anchor="middle">OmsAuth · OmsKyc · OmsCash · OmsOrders</text>
+<rect x="1350" y="275" width="400" height="105" rx="12" fill="#fce7f3" stroke="#be185d" stroke-width="2"/>
+<text x="1550.0" y="303" class="t" text-anchor="middle">Amazon SQS</text>
+<text x="1550.0" y="329" class="s" text-anchor="middle">events between services</text>
+<text x="1550.0" y="351" class="s" text-anchor="middle">order saga: Orders &lt;-&gt; Cash</text>
+<rect x="1350" y="400" width="400" height="90" rx="12" fill="#e0ecff" stroke="#1d4ed8" stroke-width="2"/>
+<text x="1550.0" y="428" class="t" text-anchor="middle">Amazon DynamoDB</text>
+<text x="1550.0" y="454" class="s" text-anchor="middle">rate limits, SMS log, chat</text>
+<rect x="1350" y="510" width="400" height="70" rx="12" fill="#fdecec" stroke="#b91c1c" stroke-width="2"/>
+<text x="1550.0" y="538" class="t" text-anchor="middle">AWS Secrets Manager</text>
+<polyline points="230,195 270,195 270,235 309,235" fill="none" stroke="#374151" stroke-width="2.4" marker-end="url(#ar)"/>
+<circle cx="270" cy="215" r="14" fill="#1e3a8a"/><text x="270" y="220" class="num" text-anchor="middle">1</text>
+<polyline points="230,335 270,335 270,235" fill="none" stroke="#374151" stroke-width="2.4" marker-end="url(#ar)"/>
+<polyline points="230,475 270,475 270,335" fill="none" stroke="#374151" stroke-width="2.4" marker-end="url(#ar)"/>
+<polyline points="425,330 425,399" fill="none" stroke="#374151" stroke-width="2.4" marker-end="url(#ar)"/>
+<circle cx="425" cy="365" r="14" fill="#1e3a8a"/><text x="425" y="370" class="num" text-anchor="middle">2</text>
+<polyline points="540,235 575,235 575,290 619,290" fill="none" stroke="#374151" stroke-width="2.4" marker-end="url(#ar)"/>
+<circle cx="575" cy="262" r="14" fill="#1e3a8a"/><text x="575" y="267" class="num" text-anchor="middle">2</text>
+<polyline points="790,305 850,305" fill="none" stroke="#374151" stroke-width="2.4" marker-end="url(#ar)"/>
+<circle cx="820" cy="290" r="14" fill="#1e3a8a"/><text x="820" y="295" class="num" text-anchor="middle">3</text>
+<polyline points="1260,190 1305,190 1305,197 1349,197" fill="none" stroke="#374151" stroke-width="2.4" marker-end="url(#ar)"/>
+<circle cx="1305" cy="170" r="14" fill="#1e3a8a"/><text x="1305" y="175" class="num" text-anchor="middle">4</text>
+<polyline points="1260,310 1330,327" fill="none" stroke="#374151" stroke-width="2.4" stroke-dasharray="7 5" marker-end="url(#ar)"/>
+<circle cx="1295" cy="345" r="14" fill="#1e3a8a"/><text x="1295" y="350" class="num" text-anchor="middle">5</text>
+<polyline points="1260,430 1305,430 1305,445 1349,445" fill="none" stroke="#374151" stroke-width="2.4" marker-end="url(#ar)"/>
+<polyline points="965,480 965,499" fill="none" stroke="#374151" stroke-width="2.4" marker-end="url(#ar)"/>
+<polyline points="1165,480 1165,499" fill="none" stroke="#374151" stroke-width="2.4" marker-end="url(#ar)"/>
+<rect x="30" y="630" width="1740" height="190" rx="16" fill="#fbfcfe" stroke="#15803d" stroke-width="1.8" stroke-dasharray="9 6"/>
+<text x="46" y="656" class="reg">BACKGROUND PROCESSING</text>
+<rect x="50" y="665" width="250" height="130" rx="12" fill="#e8f5e9" stroke="#15803d" stroke-width="2"/>
+<text x="175.0" y="693" class="t" text-anchor="middle">EventBridge Scheduler</text>
+<text x="175.0" y="719" class="s" text-anchor="middle">7 schedules</text>
+<text x="175.0" y="741" class="s" text-anchor="middle">30 min, hourly, 5 min</text>
+<rect x="350" y="665" width="220" height="130" rx="12" fill="#fff4e5" stroke="#c2410c" stroke-width="2"/>
+<text x="460.0" y="693" class="t" text-anchor="middle">ANB deposits</text>
+<text x="460.0" y="719" class="s" text-anchor="middle">Fargate job</text>
+<text x="460.0" y="741" class="s" text-anchor="middle">every 30 minutes</text>
+<rect x="590" y="665" width="220" height="130" rx="12" fill="#fff4e5" stroke="#c2410c" stroke-width="2"/>
+<text x="700.0" y="693" class="t" text-anchor="middle">ANB withdrawals</text>
+<text x="700.0" y="719" class="s" text-anchor="middle">Fargate job</text>
+<text x="700.0" y="741" class="s" text-anchor="middle">every 30 minutes</text>
+<rect x="830" y="665" width="220" height="130" rx="12" fill="#fff4e5" stroke="#c2410c" stroke-width="2"/>
+<text x="940.0" y="693" class="t" text-anchor="middle">APX sync</text>
+<text x="940.0" y="719" class="s" text-anchor="middle">Fargate job: NAVs,</text>
+<text x="940.0" y="741" class="s" text-anchor="middle">executes orders, hourly</text>
+<rect x="1070" y="665" width="330" height="130" rx="12" fill="#fff4e5" stroke="#c2410c" stroke-width="2"/>
+<text x="1235.0" y="693" class="t" text-anchor="middle">Outbox and saga sweep</text>
+<text x="1235.0" y="719" class="s" text-anchor="middle">events functions, every 5 minutes</text>
+<text x="1235.0" y="741" class="s" text-anchor="middle">re-send, order timeouts</text>
+<rect x="1420" y="665" width="330" height="130" rx="12" fill="#fff4e5" stroke="#c2410c" stroke-width="2"/>
+<text x="1585.0" y="693" class="t" text-anchor="middle">db-deploy task</text>
+<text x="1585.0" y="719" class="s" text-anchor="middle">Fargate, on every release</text>
+<text x="1585.0" y="741" class="s" text-anchor="middle">schema, logins, seed data</text>
+<polyline points="300,730 349,730" fill="none" stroke="#374151" stroke-width="2.4" stroke-dasharray="7 5" marker-end="url(#ar)"/>
+<polyline points="1580,665 1580,640 1318,640 1318,232 1349,232" fill="none" stroke="#374151" stroke-width="2.4" stroke-dasharray="7 5" marker-end="url(#ar)"/>
+<circle cx="1580" cy="645" r="14" fill="#1e3a8a"/><text x="1580" y="650" class="num" text-anchor="middle">6</text>
+<rect x="30" y="850" width="800" height="180" rx="16" fill="#fbfcfe" stroke="#a16207" stroke-width="1.8" stroke-dasharray="9 6"/>
+<text x="46" y="876" class="reg">OPERATIONS</text>
+<rect x="50" y="885" width="240" height="125" rx="12" fill="#fef9c3" stroke="#a16207" stroke-width="2"/>
+<text x="170.0" y="913" class="t" text-anchor="middle">CloudWatch</text>
+<text x="170.0" y="939" class="s" text-anchor="middle">logs, 14 days</text>
+<text x="170.0" y="961" class="s" text-anchor="middle">20 alarms</text>
+<rect x="305" y="885" width="240" height="125" rx="12" fill="#fef9c3" stroke="#a16207" stroke-width="2"/>
+<text x="425.0" y="913" class="t" text-anchor="middle">AWS X-Ray</text>
+<text x="425.0" y="939" class="s" text-anchor="middle">request traces</text>
+<text x="425.0" y="961" class="s" text-anchor="middle">one group per tenant</text>
+<rect x="560" y="885" width="250" height="125" rx="12" fill="#fef9c3" stroke="#a16207" stroke-width="2"/>
+<text x="685.0" y="913" class="t" text-anchor="middle">Amazon SNS</text>
+<text x="685.0" y="939" class="s" text-anchor="middle">alarm notifications</text>
+<text x="685.0" y="961" class="s" text-anchor="middle">by email</text>
+<rect x="860" y="850" width="910" height="180" rx="16" fill="#fbfcfe" stroke="#374151" stroke-width="1.8" stroke-dasharray="9 6"/>
+<text x="876" y="876" class="reg">DELIVERY (GitHub Actions, no stored keys)</text>
+<rect x="880" y="885" width="160" height="125" rx="12" fill="#f3f4f6" stroke="#374151" stroke-width="2"/>
+<text x="960.0" y="913" class="t" text-anchor="middle">GitHub</text>
+<text x="960.0" y="939" class="s" text-anchor="middle">push to main</text>
+<rect x="1075" y="885" width="200" height="125" rx="12" fill="#f3f4f6" stroke="#374151" stroke-width="2"/>
+<text x="1175.0" y="913" class="t" text-anchor="middle">Build</text>
+<text x="1175.0" y="939" class="s" text-anchor="middle">Lambdas, portals,</text>
+<text x="1175.0" y="961" class="s" text-anchor="middle">images, schema</text>
+<rect x="1310" y="885" width="200" height="125" rx="12" fill="#ecfdf5" stroke="#047857" stroke-width="2"/>
+<text x="1410.0" y="913" class="t" text-anchor="middle">S3 + ECR</text>
+<text x="1410.0" y="939" class="s" text-anchor="middle">immutable</text>
+<text x="1410.0" y="961" class="s" text-anchor="middle">release artifacts</text>
+<rect x="1545" y="885" width="205" height="125" rx="12" fill="#f3f4f6" stroke="#374151" stroke-width="2"/>
+<text x="1647.5" y="913" class="t" text-anchor="middle">CloudFormation</text>
+<text x="1647.5" y="939" class="s" text-anchor="middle">deploy, smoke test,</text>
+<text x="1647.5" y="961" class="s" text-anchor="middle">auto rollback</text>
+<polyline points="1040,947 1074,947" fill="none" stroke="#374151" stroke-width="2.4" marker-end="url(#ar)"/>
+<polyline points="1275,947 1309,947" fill="none" stroke="#374151" stroke-width="2.4" marker-end="url(#ar)"/>
+<polyline points="1510,947 1544,947" fill="none" stroke="#374151" stroke-width="2.4" marker-end="url(#ar)"/>
+<text x="1770" y="1052" class="s" text-anchor="end" style="font-size:13px">Updated 2026-11-29 17:56 UTC+0530 · detailed diagram: aws-architecture-blocks.png</text>
+</svg>
