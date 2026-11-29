@@ -265,6 +265,8 @@ Both live in [`infra/ops`](infra/ops) (deliberately not in `infra/scripts`, so e
 
 **Kept on purpose** (free, and needed to build again): the IAM OIDC provider `token.actions.githubusercontent.com`, the role `GitHubActions-OMSOnAWS` and the account's default VPC. The GitHub repository variable `AWS_ROLE_ARN` stays valid. After a rebuild the URLs, secrets and back-office passwords are new, and any `ALARM_EMAIL` subscription must be confirmed again.
 
+**Tear-down report and checks.** After every tear-down the script writes `docs/reports/teardown-report-<UTC time>.md`: what was inventoried and deleted (resources by type, snapshots, secrets, images) and 20 post-delete checks showing nothing is left. Both scripts check the AWS sign-in during their long waits and stop with a clear "run `aws login`" message if it expires; run the script again and it continues. A full tear-down and rebuild was tested on 2026-11-28/29. The rebuild exposed two first-run problems in `db-deploy`, now fixed: creating the four databases at the same time deadlocked on an empty server, so they are now created one after the other (10 minute timeout) and each publish retries on a deadlock.
+
 ### Rollback
 - **Code and portals**: *Actions → Deploy to AWS → Run workflow* with `release` set to an earlier release id. This skips the build and the DB step. Releases are kept for 180 days; images for the last 30 releases.
 - **Releases from before the database split** (single `AlphaOms` database, no tenants) can no longer be rolled back to: the old `AlphaOms` and `OmsDb` databases and the stack's legacy settings were removed on 2026-11-28 (the snapshot `omsonaws-cleanup-202611281303` was taken first). Rolling back to any release since the split still works.
