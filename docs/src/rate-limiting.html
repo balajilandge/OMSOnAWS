@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rate limiting</title>
+<style>
+  @page { size: A4; margin: 14mm 13mm 15mm 13mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1d2433; font-size: 9.8pt; line-height: 1.42; margin: 0; background: #fff; }
+  h1 { font-size: 23pt; margin: 0 0 4px; }
+  h2 { font-size: 13.5pt; margin: 18px 0 8px; padding-bottom: 4px; border-bottom: 2px solid #0f766e; break-after: avoid; }
+  h3 { font-size: 10.8pt; margin: 12px 0 6px; break-after: avoid; }
+  p { margin: 0 0 7px; }
+  ul, ol { margin: 0 0 7px; padding-left: 18px; } li { margin-bottom: 2px; }
+  code { font-family: Consolas, monospace; font-size: 8.5pt; background: #f1f3f6; padding: 0 3px; border-radius: 3px; }
+  table { width: 100%; border-collapse: collapse; margin: 5px 0 11px; font-size: 8.8pt; }
+  th, td { border: 1px solid #d9dee7; padding: 4px 6px; text-align: left; vertical-align: top; }
+  th { background: #f1f3f6; font-weight: 600; }
+  tr { break-inside: avoid; }
+  .cover { border-left: 6px solid #0f766e; padding: 6px 0 6px 16px; margin-bottom: 14px; }
+  .sub { color: #5b6475; font-size: 11pt; }
+  .meta { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0 4px; }
+  .meta div { background: #f1f3f6; border-radius: 6px; padding: 6px 9px; font-size: 8.4pt; color: #5b6475; }
+  .meta b { display: block; font-size: 10.2pt; color: #1d2433; }
+  .callout { background: #e6f4f2; border-radius: 6px; padding: 9px 12px; margin: 8px 0 12px; }
+  .layer { break-after: avoid; }
+  .pb { break-before: page; }
+  .layer td { background: #e6f4f2; font-weight: 700; color: #0f766e; }
+  .svc { font-weight: 600; white-space: nowrap; }
+  .small { font-size: 8.4pt; color: #5b6475; }
+  .keep { break-inside: avoid; }
+  .tag { display: inline-block; font-size: 7.8pt; padding: 0 5px; border-radius: 8px; background: #eef2ff; color: #3730a3; margin-right: 2px; white-space: nowrap; }
+  .no { color: #b91c1c; font-weight: 600; } .later { color: #92400e; font-weight: 600; }
+  svg { width: 100%; height: auto; display: block; margin: 6px 0 10px; }
+  figure { margin: 0 0 8px; break-inside: avoid; } figcaption { font-size: 8.4pt; color: #5b6475; }
+</style>
+</head>
+<body>
+<div class="cover">
+  <h1>Rate limiting</h1>
+  <div class="sub">Which limits protect the OMS API, where each one runs, what it counts and what the caller sees</div>
+  <div class="meta">
+    <div>Layers<b>WAF, API Gateway, app, features</b></div>
+    <div>Main limiter<b>api/Oms.Core/RateLimiting</b></div>
+    <div>Counters<b>DynamoDB, per minute</b></div>
+    <div>Response<b>429 + Retry-After</b></div>
+  </div>
+</div>
+
+<h2>1. Where each limit sits</h2>
+<p>A request passes through several layers. Each one limits something different, so a flood is stopped as early and as cheaply as possible, and a well-behaved user is not affected by someone else.</p>
+<figure><svg viewBox="0 0 720 420" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#1d2433"><style>.lb{font-size:11px;fill:#475569;font-weight:600}</style><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker></defs><rect x="10" y="10" width="230" height="62" rx="8" fill="#eef2ff" stroke="#4338ca" stroke-width="1.6"/><text x="125.0" y="45.0" text-anchor="middle">Browser or API client</text><line x1="125.0" y1="72" x2="125.0" y2="92" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="10" y="92" width="230" height="62" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="125.0" y="127.0" text-anchor="middle">CloudFront + AWS WAF</text><line x1="125.0" y1="154" x2="125.0" y2="174" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><line x1="240" y1="123.0" x2="290" y2="123.0" stroke="#475569" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#a)"/><rect x="290" y="92" width="420" height="62" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="1.6"/><text x="500.0" y="113.0" text-anchor="middle">1  WAF rate rule SignInFloodPerIp</text><text x="500.0" y="127.0" text-anchor="middle">20 requests / 60 s per IP on /api/auth/login and /register</text><text x="500.0" y="141.0" text-anchor="middle">Count mode today (Block when WafMode = Block)</text><rect x="10" y="174" width="230" height="62" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="125.0" y="209.0" text-anchor="middle">API Gateway (HTTP API)</text><line x1="125.0" y1="236" x2="125.0" y2="256" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><line x1="240" y1="205.0" x2="290" y2="205.0" stroke="#475569" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#a)"/><rect x="290" y="174" width="420" height="62" rx="8" fill="#fef3c7" stroke="#b45309" stroke-width="1.6"/><text x="500.0" y="202.0" text-anchor="middle">2  API Gateway throttle, every route</text><text x="500.0" y="216.0" text-anchor="middle">50 requests/s steady, burst 100 (429 when exceeded)</text><rect x="10" y="256" width="230" height="62" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="125.0" y="284.0" text-anchor="middle">Lambda services</text><text x="125.0" y="298.0" text-anchor="middle">auth, kyc, cash, orders, notify, chat</text><line x1="125.0" y1="318" x2="125.0" y2="338" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><line x1="240" y1="287.0" x2="290" y2="287.0" stroke="#475569" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#a)"/><rect x="290" y="256" width="420" height="62" rx="8" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.6"/><text x="500.0" y="277.0" text-anchor="middle">3  Application limiter (middleware in every service)</text><text x="500.0" y="291.0" text-anchor="middle">IP, tenant, user writes, user reads per minute</text><text x="500.0" y="305.0" text-anchor="middle">4  Feature limits: chat 30 msgs / 10 min; sign-in codes</text><rect x="10" y="338" width="230" height="62" rx="8" fill="#eef2ff" stroke="#4338ca" stroke-width="1.6"/><text x="125.0" y="366.0" text-anchor="middle">DynamoDB table</text><text x="125.0" y="380.0" text-anchor="middle">omsonaws-ratelimit</text><line x1="240" y1="369.0" x2="290" y2="369.0" stroke="#475569" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#a)"/><rect x="290" y="338" width="420" height="62" rx="8" fill="#eef2ff" stroke="#4338ca" stroke-width="1.6"/><text x="500.0" y="359.0" text-anchor="middle">Counters: one item per key per minute</text><text x="500.0" y="373.0" text-anchor="middle">atomic increment, expires after 2 minutes</text><text x="500.0" y="387.0" text-anchor="middle">shared by every service and Lambda copy</text></svg><figcaption>Figure 1. The request path from the browser to the database, with the limit that applies at each layer.</figcaption></figure>
+
+<table>
+  <tr><th style="width:5%">#</th><th style="width:19%">Type</th><th style="width:17%">Where</th><th style="width:21%">Counted for</th><th style="width:18%">Limit</th><th>State today</th></tr>
+  <tr><td>1</td><td><b>WAF rate-based rule</b></td><td>CloudFront (edge)</td><td>one IP, on <code>/api/auth/login</code> and <code>/register</code></td><td>20 per 60 s (<code>WafSignInRequestsPer60Seconds</code>)</td><td><b>Count</b> only; blocks when <code>WafMode</code> = Block</td></tr>
+  <tr><td>2</td><td><b>API throttle</b></td><td>API Gateway</td><td>all requests, every route</td><td>50 per second, burst 100</td><td>Active (429 from API Gateway)</td></tr>
+  <tr><td>3a</td><td><b>IP limit</b></td><td>each service (middleware)</td><td>the caller's address, all requests</td><td>30/min test, 100/min planned</td><td>Enforced with test values</td></tr>
+  <tr><td>3b</td><td><b>Tenant limit</b></td><td>each service</td><td>all users of one tenant together</td><td>20/min test, 100/min planned</td><td>Enforced with test values</td></tr>
+  <tr><td>3c</td><td><b>User write limit</b></td><td>each service</td><td>a signed-in user's POST, PUT, PATCH, DELETE</td><td>3/min test, 10/min planned</td><td>Enforced with test values</td></tr>
+  <tr><td>3d</td><td><b>User read limit</b></td><td>each service</td><td>a signed-in user's GET</td><td>10/min test, 120/min planned</td><td>Enforced with test values</td></tr>
+  <tr><td>4a</td><td><b>Chat messages</b></td><td>Chat service</td><td>one conversation</td><td>30 messages per 10 minutes</td><td>Active</td></tr>
+  <tr><td>4b</td><td><b>Sign-in codes</b></td><td>Auth service</td><td>one sign-in challenge</td><td>60 s between resends, 3 resends, 5 wrong tries</td><td>Active</td></tr>
+</table>
+
+<h2 class="pb">2. The application limiter, step by step</h2>
+<p>One middleware, shared by all six services, runs after the tenant and the sign-in token are known and before authorization. It counts the request against up to three limits, in this order.</p>
+<figure><svg viewBox="0 0 720 560" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#1d2433"><style>.lb{font-size:11px;fill:#475569;font-weight:600}</style><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker></defs><rect x="150" y="10" width="300" height="40" rx="8" fill="#eef2ff" stroke="#4338ca" stroke-width="1.6"/><text x="300.0" y="34.0" text-anchor="middle">Request reaches a service (tenant and token known)</text><line x1="300.0" y1="50" x2="300.0" y2="72" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><polygon points="300.0,72 450,107.0 300.0,142 150,107.0" fill="#fef3c7" stroke="#b45309" stroke-width="1.6"/><text x="300.0" y="104.0" text-anchor="middle">Exempt path</text><text x="300.0" y="118.0" text-anchor="middle">or mode Off?</text><line x1="450" y1="107" x2="520" y2="107" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="456" y="101" class="lb">yes</text><rect x="520" y="80" width="190" height="54" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.6"/><text x="615.0" y="104.0" text-anchor="middle">Not counted</text><text x="615.0" y="118.0" text-anchor="middle">request runs</text><line x1="300.0" y1="142" x2="300.0" y2="164" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="308.0" y="156" class="lb">no</text><polygon points="300.0,164 450,199.0 300.0,234 150,199.0" fill="#fef3c7" stroke="#b45309" stroke-width="1.6"/><text x="300.0" y="196.0" text-anchor="middle">Over the IP limit?</text><text x="300.0" y="210.0" text-anchor="middle">30/min test, 100 planned</text><line x1="450" y1="199" x2="520" y2="199" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="456" y="193" class="lb">yes</text><rect x="520" y="168" width="190" height="62" rx="8" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.6"/><text x="615.0" y="189.0" text-anchor="middle">429 + Retry-After</text><text x="615.0" y="203.0" text-anchor="middle">Scope: ip</text><text x="615.0" y="217.0" text-anchor="middle">(Log mode: logged only)</text><line x1="300.0" y1="234" x2="300.0" y2="256" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="308.0" y="248" class="lb">no</text><polygon points="300.0,256 450,291.0 300.0,326 150,291.0" fill="#fef3c7" stroke="#b45309" stroke-width="1.6"/><text x="300.0" y="288.0" text-anchor="middle">Over the tenant limit?</text><text x="300.0" y="302.0" text-anchor="middle">20/min test, 100 planned</text><line x1="450" y1="291" x2="520" y2="291" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="456" y="285" class="lb">yes</text><rect x="520" y="260" width="190" height="62" rx="8" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.6"/><text x="615.0" y="281.0" text-anchor="middle">429 + Retry-After</text><text x="615.0" y="295.0" text-anchor="middle">Scope: tenant</text><text x="615.0" y="309.0" text-anchor="middle">(Log mode: logged only)</text><line x1="300.0" y1="326" x2="300.0" y2="348" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="308.0" y="340" class="lb">no</text><polygon points="300.0,348 450,383.0 300.0,418 150,383.0" fill="#fef3c7" stroke="#b45309" stroke-width="1.6"/><text x="300.0" y="380.0" text-anchor="middle">Over the user limit?</text><text x="300.0" y="394.0" text-anchor="middle">3 writes, 10 reads/min test</text><line x1="450" y1="383" x2="520" y2="383" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="456" y="377" class="lb">yes</text><rect x="520" y="352" width="190" height="62" rx="8" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.6"/><text x="615.0" y="373.0" text-anchor="middle">429 + Retry-After</text><text x="615.0" y="387.0" text-anchor="middle">Scope: user-write or read</text><text x="615.0" y="401.0" text-anchor="middle">(Log mode: logged only)</text><line x1="300.0" y1="418" x2="300.0" y2="440" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="308.0" y="432" class="lb">no</text><rect x="150" y="440" width="300" height="46" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.6"/><text x="300.0" y="467.0" text-anchor="middle">Allowed: counters were incremented, request runs</text><rect x="110" y="506" width="380" height="44" rx="8" fill="#eef2ff" stroke="#4338ca" stroke-width="1.6"/><text x="300.0" y="525.0" text-anchor="middle">Counter store unreachable at any check:</text><text x="300.0" y="539.0" text-anchor="middle">request is allowed and a warning is logged</text></svg><figcaption>Figure 2. Decision flow. A request stops at the first limit it breaks, so one noisy address cannot use up another caller's allowance.</figcaption></figure>
+<ul>
+  <li><b>What the caller sees:</b> status <b>429 Too Many Requests</b>, a <code>Retry-After</code> header and <code>X-RateLimit-Scope</code> (<code>ip</code>, <code>tenant</code>, <code>user-write</code> or <code>user-read</code>). The portals show "Too many requests. Please try again in N seconds."</li>
+  <li><b>Counters:</b> one DynamoDB item per key per minute in <code>omsonaws-ratelimit</code> (atomic increment, expires after 2 minutes), so the count is exact across every service and Lambda copy. The four Lambdas inside the VPC reach the table through a DynamoDB interface endpoint (about $7/month).</li>
+  <li><b>Fixed window:</b> the count restarts every minute, so a caller can send up to twice the limit across a window boundary.</li>
+  <li><b>Fails open:</b> if DynamoDB cannot be reached the request is allowed and a warning is logged; an outage of the counters never takes the API down.</li>
+  <li><b>Not counted:</b> health checks, Swagger, internal event calls, <code>OPTIONS</code>, the SQS consumers and the batch jobs.</li>
+</ul>
+
+<h2>3. How the caller's address is found</h2>
+<p>The IP limit is only as good as the address it counts. Behind CloudFront and API Gateway the real client is not the connection address.</p>
+<figure><svg viewBox="0 0 720 176" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#1d2433"><style>.lb{font-size:11px;fill:#475569;font-weight:600}</style><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker></defs><text x="10" y="18" class="lb">X-Forwarded-For as a service sees it, read left to right</text><rect x="10" y="30" width="210" height="66" rx="8" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.6"/><text x="115.0" y="60.0" text-anchor="middle">Anything the client sent</text><text x="115.0" y="74.0" text-anchor="middle">(ignored: it can be forged)</text><line x1="220" y1="63" x2="255" y2="63" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="255" y="30" width="210" height="66" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.6"/><text x="360.0" y="53.0" text-anchor="middle">Viewer address</text><text x="360.0" y="67.0" text-anchor="middle">added by CloudFront</text><text x="360.0" y="81.0" text-anchor="middle">= the caller (2nd from right)</text><line x1="465" y1="63" x2="500" y2="63" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="500" y="30" width="210" height="66" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="605.0" y="53.0" text-anchor="middle">CloudFront edge address</text><text x="605.0" y="67.0" text-anchor="middle">added by API Gateway</text><text x="605.0" y="81.0" text-anchor="middle">(1st from right)</text><rect x="130" y="120" width="460" height="46" rx="8" fill="#eef2ff" stroke="#4338ca" stroke-width="1.6"/><text x="360.0" y="140.0" text-anchor="middle">RateLimit__ForwardedHops = 2: take the 2nd entry from the right</text><text x="360.0" y="154.0" text-anchor="middle">/api/&lt;service&gt;/health shows the resolved address as "caller"</text></svg><figcaption>Figure 3. Only the entry added by CloudFront can be trusted; anything to its left was supplied by the client.</figcaption></figure>
+<p>The Chat service forwards the customer's address on the lookups it makes to other services, so those requests are counted against the customer, not against the service. This was found by testing on AWS: reading only the first header value let a client change its identity by sending its own header.</p>
+
+<h2 class="pb">4. Settings and how to change them</h2>
+<table>
+  <tr><th style="width:34%">Setting</th><th>Meaning</th></tr>
+  <tr><td><code>RateLimitMode</code> (stack parameter)</td><td><b>Off</b>: nothing counted. <b>Log</b>: counted and logged, never blocked (first rollout, checks). <b>Enforce</b>: over-limit requests get 429.</td></tr>
+  <tr><td><code>RateLimitIpPerMinute</code>, <code>RateLimitTenantPerMinute</code>, <code>RateLimitUserWritesPerMinute</code>, <code>RateLimitUserReadsPerMinute</code></td><td>The four limits of the application limiter.</td></tr>
+  <tr><td>Repository variables <code>RATE_LIMIT_MODE</code>, <code>RATE_LIMIT_IP</code>, <code>RATE_LIMIT_TENANT</code>, <code>RATE_LIMIT_USER_WRITES</code>, <code>RATE_LIMIT_USER_READS</code></td><td>Override the defaults in the deploy pipeline without a code change. Empty means the test defaults in <code>infra/scripts/release.sh</code>, which the script passes explicitly (the stack would otherwise keep old values).</td></tr>
+  <tr><td><code>WafMode</code> (Count or Block), <code>WafSignInRequestsPer60Seconds</code></td><td>The WAF rule: Count only records matches; Block rejects them.</td></tr>
+  <tr><td><code>RateLimit__ForwardedHops</code></td><td>How many entries from the right to trust in <code>X-Forwarded-For</code> (2 on AWS).</td></tr>
+  <tr><td>Locally</td><td>Off unless <code>RateLimit__Mode=Enforce</code> (or <code>Log</code>); the counters are then in memory.</td></tr>
+</table>
+
+<h2>5. Things to know</h2>
+<table>
+  <tr><th style="width:30%">Point</th><th>Consequence</th></tr>
+  <tr><td>The enforced limits are test values</td><td>3 writes and 10 reads per user per minute is tight for real use. Raise them to the planned values (10, 120, 100, 100) when testing is done, by setting the repository variables.</td></tr>
+  <tr><td>The WAF rule only counts</td><td>It protects nothing yet. Review the sampled requests, then set <code>WafMode</code> to Block.</td></tr>
+  <tr><td>Limits are per tenant and per user, not per product</td><td>A tenant limit of 100/min is shared by all its users together; a busy tenant can limit itself.</td></tr>
+  <tr><td>API Gateway's throttle is a coarse outer guard</td><td>It is not per caller; the per-caller protection is the application limiter and the WAF.</td></tr>
+  <tr><td>Rollout order for any new limit</td><td>Log first, read the log lines, then Enforce. For the WAF: Count first, then Block.</td></tr>
+</table>
+
+<h2>6. Where to look</h2>
+<table>
+  <tr><td style="width:30%">Limiter code</td><td><code>api/Oms.Core/RateLimiting/RateLimiting.cs</code>; middleware <code>RateLimitMiddleware</code> in <code>api/Oms.ServiceDefaults/ServiceDefaults.cs</code></td></tr>
+  <tr><td>WAF, table, endpoint, parameters</td><td><code>infra/gen_stack.py</code> (generates the CloudFormation template)</td></tr>
+  <tr><td>Deploy values</td><td><code>infra/scripts/release.sh</code> and the repository variables in <code>.github/workflows/deploy.yml</code></td></tr>
+  <tr><td>Log lines</td><td>Logger <code>Oms.RateLimit</code>: "Rate limit ... exceeded ... Enforce / log only"</td></tr>
+  <tr><td>Resolved caller address</td><td><code>/api/&lt;service&gt;/health</code> on any portal URL (field <code>caller</code>)</td></tr>
+</table>
+
+</body></html>

@@ -1,0 +1,100 @@
+<div class="cover">
+  <h1>Microservice communication: Orders and Cash</h1>
+  <div class="sub">How a fund order checks the customer's cash balance and debits it, without the two services ever calling each other directly</div>
+  <div class="meta">
+    <div>Pattern<b>Saga, orchestrated by Orders</b></div>
+    <div>Transport<b>Amazon SQS, one queue per service</b></div>
+    <div>Delivery<b>Outbox, inbox, idempotent handlers</b></div>
+    <div>Code<b>Oms.Core/Orders, Oms.Cash.Api</b></div>
+  </div>
+</div>
+
+<h2>1. The short answer</h2>
+<p>The Orders service never calls the Cash service over HTTP. It writes a <b>command</b> message (<code>ReserveCash</code>, <code>CaptureCash</code>, <code>ReleaseCash</code> or <code>CreditCash</code>) in the same database transaction as the order, sends it through an <b>SQS queue</b>, and the Cash service reads it, changes the cash account and sends a <b>reply</b> message back through the Orders queue. The Orders side keeps a <b>saga</b> (a log with a state) so it always knows where each order is. This is the saga pattern in its orchestration style: Orders is the orchestrator, Cash is a participant.</p>
+<ul>
+  <li><b>Balance check:</b> the <code>ReserveCash</code> command. Cash compares the amount with <i>available cash</i> (balance minus what is already held) and either holds the amount or refuses.</li>
+  <li><b>Cash debit:</b> the <code>CaptureCash</code> command, sent after the order is executed at the fund's NAV. Cash turns the hold into a debit on the ledger.</li>
+  <li><b>Undo:</b> the <code>ReleaseCash</code> command frees the hold if the order is cancelled or settlement fails.</li>
+</ul>
+
+<h2>2. Who talks to whom</h2>
+<figure>@@SVG1@@<figcaption>Figure 1. Each service has its own database and its own queue. Commands go to the Cash queue, replies come back on the Orders queue.</figcaption></figure>
+<table>
+  <tr><th style="width:24%">Piece</th><th>Role</th></tr>
+  <tr><td><b>Orders API / APX job</b></td><td>Places and cancels orders (API), executes pending orders at the NAV (APX sync job). Both run the same saga orchestrator (<code>api/Oms.Core/Orders/OrderSaga.cs</code>).</td></tr>
+  <tr><td><b>Outbox</b> (each database)</td><td>A table of messages to send. A message is added in the same transaction as the business change, so a change and its message are saved together or not at all.</td></tr>
+  <tr><td><b>SQS queues</b></td><td>One queue per consuming service (<code>cash-events</code>, <code>orders-events</code> and others), each with a dead-letter queue. Encrypted at rest.</td></tr>
+  <tr><td><b>Events Lambda</b> (each service)</td><td>Reads its queue (batches of up to 10), de-duplicates with the inbox, runs the handler for the message type and saves. It also runs the outbox sweep and, for Orders, the saga timeout check.</td></tr>
+  <tr><td><b>Cash DB</b></td><td>Cash accounts (balance, reserved), one reservation row per order, the cash ledger.</td></tr>
+  <tr><td><b>Cash API</b></td><td>Serves the customer's balance and statements to the portal directly; it is not part of the order saga.</td></tr>
+</table>
+<p>Locally (no AWS) the same messages are POSTed to the other service's <code>/api/&lt;service&gt;/internal/events</code> endpoint instead of SQS; the code above and below the transport is identical.</p>
+
+<h2 class="pb">3. Placing a buy order: the balance check</h2>
+<figure>@@SVG2@@<figcaption>Figure 2. Dashed arrows are replies. The customer gets the answer at once (first dashed arrow), before Cash has checked anything.</figcaption></figure>
+<ol>
+  <li>The portal sends the order. Orders validates the fund and the minimum investment, then in <b>one transaction</b> saves the order as <code>AwaitingCash</code>, starts the saga in state <code>ReservingCash</code> and writes <code>ReserveCash</code> to the outbox.</li>
+  <li>Right after the request finishes the outbox is flushed to the Cash queue. If that send fails, the order is still safe: the outbox row is retried by the sweep (every 5 minutes on AWS).</li>
+  <li>Cash handles <code>ReserveCash</code>: it looks up the customer's account and checks <code>amount &lt;= available</code> where <code>available = balance - reserved</code>. If there is no account (KYC not approved) or the money is not there, it records a failed reservation and replies <code>CashReservationFailed</code> with the reason. Otherwise it adds the amount to <code>reserved</code>, records an Active reservation and replies <code>CashReserved</code>.</li>
+  <li>Orders reads the reply: <code>CashReserved</code> moves the order to <code>Pending</code> (waiting for execution); <code>CashReservationFailed</code> sets it to <code>Rejected</code> with the reason, and a confirmation or rejection SMS is requested.</li>
+</ol>
+<p>Nothing is debited yet: the balance is unchanged, but the held amount is no longer available for another order or a withdrawal.</p>
+
+<h2 class="pb">4. Executing the order: the cash debit</h2>
+<figure>@@SVG3@@<figcaption>Figure 3. The debit happens when the order is executed, not when it is placed.</figcaption></figure>
+<ol>
+  <li>The APX sync job executes each <code>Pending</code> order at the fund's NAV. In one transaction it saves the executed order and holding, moves the saga to <code>CapturingCash</code> and writes <code>CaptureCash</code> (with the final amount) to the outbox.</li>
+  <li>Cash handles <code>CaptureCash</code>: if the reservation is Active it reduces <code>reserved</code>, posts a ledger entry of <b>minus the amount</b> (type OrderBuy) so the balance drops, and marks the reservation Consumed. It replies <code>CashCaptured</code> with the new balance.</li>
+  <li>Orders marks the saga <code>Completed</code> and publishes <code>OrderOutcome</code>, which the Notify service turns into the confirmation SMS.</li>
+</ol>
+<p><b>Sell orders</b> use the same channel in the other direction: after execution Orders sends <code>CreditCash</code>, Cash posts a credit and replies <code>CashCredited</code>. A sell reserves nothing; the units are checked inside Orders.</p>
+
+<h2 class="pb">5. Message catalogue</h2>
+<table>
+  <tr><th style="width:21%">Message</th><th style="width:16%">Direction</th><th>Meaning and what Cash does</th></tr>
+  <tr><td><code>ReserveCash</code></td><td>Orders to Cash</td><td>Check available cash and hold the buy amount.</td></tr>
+  <tr><td><code>CaptureCash</code></td><td>Orders to Cash</td><td>Debit the held amount after execution.</td></tr>
+  <tr><td><code>ReleaseCash</code></td><td>Orders to Cash</td><td>Compensation: free the hold (cancel, or settlement failed). Always answered, even if nothing was held.</td></tr>
+  <tr><td><code>CreditCash</code></td><td>Orders to Cash</td><td>Credit the proceeds of an executed sell.</td></tr>
+  <tr><td><code>CashReserved</code> / <code>CashReservationFailed</code></td><td>Cash to Orders</td><td>Hold placed (with the remaining available cash) / refused with a reason.</td></tr>
+  <tr><td><code>CashCaptured</code> / <code>CashCaptureFailed</code></td><td>Cash to Orders</td><td>Debit done (with the balance) / no active hold, so Orders compensates.</td></tr>
+  <tr><td><code>CashReleased</code></td><td>Cash to Orders</td><td>Hold freed, or there was none.</td></tr>
+  <tr><td><code>CashCredited</code> / <code>CashCreditFailed</code></td><td>Cash to Orders</td><td>Proceeds credited / no cash account, so Orders gives the units back.</td></tr>
+</table>
+<p class="small">Every message travels in an envelope with a unique message id, the type, the <b>tenant</b> (ALC or ARC) and the trace id, so the receiver works in the right tenant and the request shows as one trace in X-Ray. Routing is in <code>EventRoutes</code> (<code>api/Oms.Core/Messaging/Events.cs</code>).</p>
+
+<h2>6. The saga states</h2>
+<figure>@@SVG4@@<figcaption>Figure 4. States of an order saga on the cash side. Red states are the unhappy endings.</figcaption></figure>
+
+<h2 class="pb">7. Why it is safe: delivery guarantees</h2>
+<p>Queues deliver a message at least once, and a reply can be late or lost. The design makes that harmless.</p>
+<table>
+  <tr><th style="width:28%">Risk</th><th>How it is handled</th></tr>
+  <tr><td>The order is saved but the message is not sent (or the reverse)</td><td><b>Outbox:</b> the message is written in the same transaction as the change; a sender flushes it and the 5-minute sweep re-sends anything unsent (up to 50 attempts per message).</td></tr>
+  <tr><td>The same message is delivered twice</td><td><b>Inbox:</b> the receiver records each processed message id and skips repeats.</td></tr>
+  <tr><td>A command is re-sent after a timeout</td><td><b>Idempotent handlers:</b> Cash keeps one reservation row per order. A second <code>ReserveCash</code> returns the recorded outcome, a second <code>CaptureCash</code> on a Consumed reservation answers <code>CashCaptured</code> again, so money never moves twice.</td></tr>
+  <tr><td>Release arrives before the reserve</td><td>Cash writes a cancelled <b>tombstone</b>; a late <code>ReserveCash</code> is then refused ("The order was cancelled").</td></tr>
+  <tr><td>A reply is late, duplicated or unexpected</td><td>The saga only accepts a reply in the state that expects it; others are logged as Ignored and change nothing.</td></tr>
+  <tr><td>Cash does not answer</td><td><b>Timeout:</b> after 2 minutes the same command is sent again, up to 3 times. A lost reserve ends as Rejected ("The cash service did not respond. Please try again.") with a release to free any hold. Any other step ends as <b>NeedsAttention</b>: logged as an error for operations.</td></tr>
+  <tr><td>A message keeps failing</td><td>SQS retries (visibility timeout 6 minutes); after 5 receives it moves to the <b>dead-letter queue</b> (kept 14 days), which has an alarm.</td></tr>
+  <tr><td>Settlement fails after execution</td><td><b>Compensation:</b> Orders undoes the execution (units back), marks the order Failed, and releases the hold. The saga ends Compensated and the customer gets a failure SMS.</td></tr>
+</table>
+
+<h2>8. Things to know</h2>
+<ul>
+  <li><b>Eventual consistency:</b> placing an order returns before Cash has checked the balance. The order shows <code>AwaitingCash</code> for a moment, then <code>Pending</code> or <code>Rejected</code>. The saga log (<code>OrderSagaStep</code>) shows every step with its time.</li>
+  <li><b>Timeout cadence:</b> the saga timeout check runs with the outbox sweep, every 5 minutes on AWS (every 5 seconds locally), so a stuck order is re-driven within about 7 minutes.</li>
+  <li><b>Isolation:</b> each service owns its database; Orders cannot read Cash tables and Cash cannot read Orders tables. Only the messages above cross the boundary.</li>
+  <li><b>Where to look when an order is stuck:</b> the order's saga state and steps in the Orders database; the CloudWatch logs of the <code>orders-events</code> and <code>cash-events</code> Lambdas ("Handled ReserveCash ..."); the dead-letter queues and their alarms.</li>
+</ul>
+
+<h2>9. Where to look</h2>
+<table>
+  <tr><td style="width:30%">Saga orchestrator and states</td><td><code>api/Oms.Core/Orders/OrderSaga.cs</code></td></tr>
+  <tr><td>Cash command handlers</td><td><code>api/Oms.Cash.Api/EventHandlers.cs</code></td></tr>
+  <tr><td>Reply handlers in Orders</td><td><code>api/Oms.Orders.Api/EventHandlers.cs</code></td></tr>
+  <tr><td>Messages and routing</td><td><code>api/Oms.Core/Messaging/Events.cs</code></td></tr>
+  <tr><td>Outbox, inbox, SQS transport</td><td><code>api/Oms.Core/Messaging/Messaging.cs</code></td></tr>
+  <tr><td>Order placement</td><td><code>api/Oms.Orders.Api/Controllers/OrdersController.cs</code>; execution in <code>jobs/Oms.Jobs/Jobs/ApxSyncJob.cs</code></td></tr>
+  <tr><td>Queues, consumers, sweep schedule</td><td><code>infra/gen_stack.py</code> (generates the CloudFormation template)</td></tr>
+</table>

@@ -276,6 +276,10 @@ Database deployment guide (writing, testing and shipping a schema change, what d
 
 Interview guide, real AWS issues and how each was resolved: [`docs/AWS-Production-Issues-Interview-Guide.pdf`](docs/AWS-Production-Issues-Interview-Guide.pdf) (source `docs/src/interview-incidents.body.html`, chart from `docs/src/gen_interview.py`).
 
+Rate limiting (WAF, API Gateway, application limiter, feature limits, with diagrams): [`docs/OMS-Rate-Limiting.pdf`](docs/OMS-Rate-Limiting.pdf) (source `docs/src/rate-limiting.body.html`, charts from `docs/src/gen_ratedoc.py`).
+
+Microservice communication, Orders and Cash (balance check, cash debit, saga, messages, with diagrams): [`docs/OMS-Orders-Cash-Communication.pdf`](docs/OMS-Orders-Cash-Communication.pdf) (source `docs/src/service-communication.body.html`, charts from `docs/src/gen_commdoc.py`).
+
 - **Code and portals**: *Actions → Deploy to AWS → Run workflow* with `release` set to an earlier release id. This skips the build and the DB step. Releases are kept for 180 days; images for the last 30 releases.
 - **Releases from before the database split** (single `AlphaOms` database, no tenants) can no longer be rolled back to: the old `AlphaOms` and `OmsDb` databases and the stack's legacy settings were removed on 2026-11-28 (the snapshot `omsonaws-cleanup-202611281303` was taken first). Rolling back to any release since the split still works.
 - **Database**: schema changes are forward-only. Write them expand/contract (add first, remove in a later release), so the previous code still works after an app rollback. To truly undo a change, restore the `omsonaws-predeploy-*` snapshot to a new instance and point the stack at it.

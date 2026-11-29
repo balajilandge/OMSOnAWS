@@ -1,0 +1,72 @@
+<div class="cover">
+  <h1>Rate limiting</h1>
+  <div class="sub">Which limits protect the OMS API, where each one runs, what it counts and what the caller sees</div>
+  <div class="meta">
+    <div>Layers<b>WAF, API Gateway, app, features</b></div>
+    <div>Main limiter<b>api/Oms.Core/RateLimiting</b></div>
+    <div>Counters<b>DynamoDB, per minute</b></div>
+    <div>Response<b>429 + Retry-After</b></div>
+  </div>
+</div>
+
+<h2>1. Where each limit sits</h2>
+<p>A request passes through several layers. Each one limits something different, so a flood is stopped as early and as cheaply as possible, and a well-behaved user is not affected by someone else.</p>
+<figure>@@SVG1@@<figcaption>Figure 1. The request path from the browser to the database, with the limit that applies at each layer.</figcaption></figure>
+
+<table>
+  <tr><th style="width:5%">#</th><th style="width:19%">Type</th><th style="width:17%">Where</th><th style="width:21%">Counted for</th><th style="width:18%">Limit</th><th>State today</th></tr>
+  <tr><td>1</td><td><b>WAF rate-based rule</b></td><td>CloudFront (edge)</td><td>one IP, on <code>/api/auth/login</code> and <code>/register</code></td><td>20 per 60 s (<code>WafSignInRequestsPer60Seconds</code>)</td><td><b>Count</b> only; blocks when <code>WafMode</code> = Block</td></tr>
+  <tr><td>2</td><td><b>API throttle</b></td><td>API Gateway</td><td>all requests, every route</td><td>50 per second, burst 100</td><td>Active (429 from API Gateway)</td></tr>
+  <tr><td>3a</td><td><b>IP limit</b></td><td>each service (middleware)</td><td>the caller's address, all requests</td><td>30/min test, 100/min planned</td><td>Enforced with test values</td></tr>
+  <tr><td>3b</td><td><b>Tenant limit</b></td><td>each service</td><td>all users of one tenant together</td><td>20/min test, 100/min planned</td><td>Enforced with test values</td></tr>
+  <tr><td>3c</td><td><b>User write limit</b></td><td>each service</td><td>a signed-in user's POST, PUT, PATCH, DELETE</td><td>3/min test, 10/min planned</td><td>Enforced with test values</td></tr>
+  <tr><td>3d</td><td><b>User read limit</b></td><td>each service</td><td>a signed-in user's GET</td><td>10/min test, 120/min planned</td><td>Enforced with test values</td></tr>
+  <tr><td>4a</td><td><b>Chat messages</b></td><td>Chat service</td><td>one conversation</td><td>30 messages per 10 minutes</td><td>Active</td></tr>
+  <tr><td>4b</td><td><b>Sign-in codes</b></td><td>Auth service</td><td>one sign-in challenge</td><td>60 s between resends, 3 resends, 5 wrong tries</td><td>Active</td></tr>
+</table>
+
+<h2 class="pb">2. The application limiter, step by step</h2>
+<p>One middleware, shared by all six services, runs after the tenant and the sign-in token are known and before authorization. It counts the request against up to three limits, in this order.</p>
+<figure>@@SVG2@@<figcaption>Figure 2. Decision flow. A request stops at the first limit it breaks, so one noisy address cannot use up another caller's allowance.</figcaption></figure>
+<ul>
+  <li><b>What the caller sees:</b> status <b>429 Too Many Requests</b>, a <code>Retry-After</code> header and <code>X-RateLimit-Scope</code> (<code>ip</code>, <code>tenant</code>, <code>user-write</code> or <code>user-read</code>). The portals show "Too many requests. Please try again in N seconds."</li>
+  <li><b>Counters:</b> one DynamoDB item per key per minute in <code>omsonaws-ratelimit</code> (atomic increment, expires after 2 minutes), so the count is exact across every service and Lambda copy. The four Lambdas inside the VPC reach the table through a DynamoDB interface endpoint (about $7/month).</li>
+  <li><b>Fixed window:</b> the count restarts every minute, so a caller can send up to twice the limit across a window boundary.</li>
+  <li><b>Fails open:</b> if DynamoDB cannot be reached the request is allowed and a warning is logged; an outage of the counters never takes the API down.</li>
+  <li><b>Not counted:</b> health checks, Swagger, internal event calls, <code>OPTIONS</code>, the SQS consumers and the batch jobs.</li>
+</ul>
+
+<h2>3. How the caller's address is found</h2>
+<p>The IP limit is only as good as the address it counts. Behind CloudFront and API Gateway the real client is not the connection address.</p>
+<figure>@@SVG3@@<figcaption>Figure 3. Only the entry added by CloudFront can be trusted; anything to its left was supplied by the client.</figcaption></figure>
+<p>The Chat service forwards the customer's address on the lookups it makes to other services, so those requests are counted against the customer, not against the service. This was found by testing on AWS: reading only the first header value let a client change its identity by sending its own header.</p>
+
+<h2 class="pb">4. Settings and how to change them</h2>
+<table>
+  <tr><th style="width:34%">Setting</th><th>Meaning</th></tr>
+  <tr><td><code>RateLimitMode</code> (stack parameter)</td><td><b>Off</b>: nothing counted. <b>Log</b>: counted and logged, never blocked (first rollout, checks). <b>Enforce</b>: over-limit requests get 429.</td></tr>
+  <tr><td><code>RateLimitIpPerMinute</code>, <code>RateLimitTenantPerMinute</code>, <code>RateLimitUserWritesPerMinute</code>, <code>RateLimitUserReadsPerMinute</code></td><td>The four limits of the application limiter.</td></tr>
+  <tr><td>Repository variables <code>RATE_LIMIT_MODE</code>, <code>RATE_LIMIT_IP</code>, <code>RATE_LIMIT_TENANT</code>, <code>RATE_LIMIT_USER_WRITES</code>, <code>RATE_LIMIT_USER_READS</code></td><td>Override the defaults in the deploy pipeline without a code change. Empty means the test defaults in <code>infra/scripts/release.sh</code>, which the script passes explicitly (the stack would otherwise keep old values).</td></tr>
+  <tr><td><code>WafMode</code> (Count or Block), <code>WafSignInRequestsPer60Seconds</code></td><td>The WAF rule: Count only records matches; Block rejects them.</td></tr>
+  <tr><td><code>RateLimit__ForwardedHops</code></td><td>How many entries from the right to trust in <code>X-Forwarded-For</code> (2 on AWS).</td></tr>
+  <tr><td>Locally</td><td>Off unless <code>RateLimit__Mode=Enforce</code> (or <code>Log</code>); the counters are then in memory.</td></tr>
+</table>
+
+<h2>5. Things to know</h2>
+<table>
+  <tr><th style="width:30%">Point</th><th>Consequence</th></tr>
+  <tr><td>The enforced limits are test values</td><td>3 writes and 10 reads per user per minute is tight for real use. Raise them to the planned values (10, 120, 100, 100) when testing is done, by setting the repository variables.</td></tr>
+  <tr><td>The WAF rule only counts</td><td>It protects nothing yet. Review the sampled requests, then set <code>WafMode</code> to Block.</td></tr>
+  <tr><td>Limits are per tenant and per user, not per product</td><td>A tenant limit of 100/min is shared by all its users together; a busy tenant can limit itself.</td></tr>
+  <tr><td>API Gateway's throttle is a coarse outer guard</td><td>It is not per caller; the per-caller protection is the application limiter and the WAF.</td></tr>
+  <tr><td>Rollout order for any new limit</td><td>Log first, read the log lines, then Enforce. For the WAF: Count first, then Block.</td></tr>
+</table>
+
+<h2>6. Where to look</h2>
+<table>
+  <tr><td style="width:30%">Limiter code</td><td><code>api/Oms.Core/RateLimiting/RateLimiting.cs</code>; middleware <code>RateLimitMiddleware</code> in <code>api/Oms.ServiceDefaults/ServiceDefaults.cs</code></td></tr>
+  <tr><td>WAF, table, endpoint, parameters</td><td><code>infra/gen_stack.py</code> (generates the CloudFormation template)</td></tr>
+  <tr><td>Deploy values</td><td><code>infra/scripts/release.sh</code> and the repository variables in <code>.github/workflows/deploy.yml</code></td></tr>
+  <tr><td>Log lines</td><td>Logger <code>Oms.RateLimit</code>: "Rate limit ... exceeded ... Enforce / log only"</td></tr>
+  <tr><td>Resolved caller address</td><td><code>/api/&lt;service&gt;/health</code> on any portal URL (field <code>caller</code>)</td></tr>
+</table>
