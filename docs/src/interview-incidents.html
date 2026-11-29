@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AWS production issues interview guide</title>
+<style>
+  @page { size: A4; margin: 14mm 13mm 15mm 13mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1d2433; font-size: 9.8pt; line-height: 1.42; margin: 0; background: #fff; }
+  h1 { font-size: 23pt; margin: 0 0 4px; }
+  h2 { font-size: 13.5pt; margin: 18px 0 8px; padding-bottom: 4px; border-bottom: 2px solid #0f766e; break-after: avoid; }
+  h3 { font-size: 10.8pt; margin: 12px 0 6px; break-after: avoid; }
+  p { margin: 0 0 7px; }
+  ul, ol { margin: 0 0 7px; padding-left: 18px; } li { margin-bottom: 2px; }
+  code { font-family: Consolas, monospace; font-size: 8.5pt; background: #f1f3f6; padding: 0 3px; border-radius: 3px; }
+  table { width: 100%; border-collapse: collapse; margin: 5px 0 11px; font-size: 8.8pt; }
+  th, td { border: 1px solid #d9dee7; padding: 4px 6px; text-align: left; vertical-align: top; }
+  th { background: #f1f3f6; font-weight: 600; }
+  tr { break-inside: avoid; }
+  .cover { border-left: 6px solid #0f766e; padding: 6px 0 6px 16px; margin-bottom: 14px; }
+  .sub { color: #5b6475; font-size: 11pt; }
+  .meta { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0 4px; }
+  .meta div { background: #f1f3f6; border-radius: 6px; padding: 6px 9px; font-size: 8.4pt; color: #5b6475; }
+  .meta b { display: block; font-size: 10.2pt; color: #1d2433; }
+  .callout { background: #e6f4f2; border-radius: 6px; padding: 9px 12px; margin: 8px 0 12px; }
+  .layer { break-after: avoid; }
+  .pb { break-before: page; }
+  .layer td { background: #e6f4f2; font-weight: 700; color: #0f766e; }
+  .svc { font-weight: 600; white-space: nowrap; }
+  .small { font-size: 8.4pt; color: #5b6475; }
+  .keep { break-inside: avoid; }
+  .tag { display: inline-block; font-size: 7.8pt; padding: 0 5px; border-radius: 8px; background: #eef2ff; color: #3730a3; margin-right: 2px; white-space: nowrap; }
+  .no { color: #b91c1c; font-weight: 600; } .later { color: #92400e; font-weight: 600; }
+  svg { width: 100%; height: auto; display: block; margin: 6px 0 10px; }
+  figure { margin: 0 0 8px; break-inside: avoid; } figcaption { font-size: 8.4pt; color: #5b6475; }
+  .story { border: 1px solid #d9dee7; border-left: 5px solid #0f766e; border-radius: 6px; padding: 8px 12px; margin: 10px 0; break-inside: avoid; } .story h3 { margin: 0 0 5px; } .story p { margin: 0 0 4px; } .story b.k { color: #0f766e; }
+</style>
+</head>
+<body>
+<div class="cover">
+  <h1>AWS production issues and how they were resolved</h1>
+  <div class="sub">Interview guide: real incidents from building and running the multi-tenant OMS on AWS, told as short stories</div>
+  <div class="meta">
+    <div>System<b>Multi-tenant fund OMS, 2 tenants</b></div>
+    <div>Stack<b>Lambda, API Gateway, ECS, RDS SQL Server, CloudFront</b></div>
+    <div>Delivery<b>GitHub Actions, OIDC, CloudFormation</b></div>
+    <div>Incidents<b>11 stories, 1 method</b></div>
+  </div>
+</div>
+
+<div class="callout"><b>Be accurate when you tell these.</b> This is an internal environment with two tenants and no customer data, deployed with a production-style pipeline (snapshots, automatic rollback, smoke tests, alarms). Say "production-grade pipeline on an internal environment" and never claim customer impact or user numbers that did not exist. Every story below actually happened; the numbers (2 m 49 s rollback, 7 minute database step) come from the release log.</div>
+
+<h2>1. The 60-second answer</h2>
+<p>"I run a multi-tenant order-management system on AWS with a fully automated release pipeline: build, snapshot the database, run the schema deployment, switch the Lambdas and jobs, publish the portals, smoke-test both tenants, and roll back automatically if anything fails. The issues I hit were mostly at the edges of that pipeline: a deadlock when creating databases on a brand-new server, an invalid login script, a template that exceeded the CloudFormation size limit, an expired sign-in in the middle of a long tear-down, a rate limiter that read the wrong client address. In each case the pipeline failed closed, I diagnosed it from stack events, ECS task logs and S3 state, fixed the root cause, and added a retry, a check or a drill so it could not happen again."</p>
+
+<h2>2. The method behind every answer</h2>
+<figure><svg viewBox="0 0 720 185" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#1d2433"><style>.lb{font-size:11px;fill:#475569;font-weight:600}</style><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker></defs><rect x="10" y="20" width="130" height="90" rx="8" fill="#eef2ff" stroke="#4338ca" stroke-width="1.6"/><text x="75.0" y="48.0" text-anchor="middle">1  Detect</text><text x="75.0" y="62.0" text-anchor="middle">pipeline step fails,</text><text x="75.0" y="76.0" text-anchor="middle">alarm, smoke test,</text><text x="75.0" y="90.0" text-anchor="middle">stuck wait</text><rect x="150" y="20" width="130" height="90" rx="8" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.6"/><text x="215.0" y="48.0" text-anchor="middle">2  Contain</text><text x="215.0" y="62.0" text-anchor="middle">fail closed: apps stay</text><text x="215.0" y="76.0" text-anchor="middle">on the old release,</text><text x="215.0" y="90.0" text-anchor="middle">auto-rollback</text><rect x="290" y="20" width="130" height="90" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="355.0" y="48.0" text-anchor="middle">3  Diagnose</text><text x="355.0" y="62.0" text-anchor="middle">stack events, ECS</text><text x="355.0" y="76.0" text-anchor="middle">stopped tasks, logs,</text><text x="355.0" y="90.0" text-anchor="middle">S3 and ECR state</text><rect x="430" y="20" width="130" height="90" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="495.0" y="48.0" text-anchor="middle">4  Fix root cause</text><text x="495.0" y="62.0" text-anchor="middle">code or template</text><text x="495.0" y="76.0" text-anchor="middle">change, tested</text><text x="495.0" y="90.0" text-anchor="middle">locally first</text><rect x="570" y="20" width="130" height="90" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.6"/><text x="635.0" y="48.0" text-anchor="middle">5  Prevent</text><text x="635.0" y="62.0" text-anchor="middle">retry, alarm, check,</text><text x="635.0" y="76.0" text-anchor="middle">docs and a drill</text><text x="635.0" y="90.0" text-anchor="middle">so it cannot repeat</text><line x1="140" y1="65" x2="150" y2="65" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><line x1="280" y1="65" x2="290" y2="65" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><line x1="420" y1="65" x2="430" y2="65" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><line x1="560" y1="65" x2="570" y2="65" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><path d="M635,110 L635,150 L75,150 L75,112" fill="none" stroke="#475569" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#a)"/><text x="250" y="168" class="lb">next release: the same safeguards catch the next surprise</text></svg><figcaption>Figure 1. Detect, contain, diagnose, fix the root cause, prevent. Use this order in every story; interviewers listen for containment before the fix.</figcaption></figure>
+
+<h2>3. The stories</h2>
+
+<div class="story"><h3>1. Database deployment deadlocked on a brand-new server</h3>
+<p><b class="k">Situation.</b> After a full tear-down I rebuilt the environment from scratch. The stack came up, the API answered, but the portals returned 403 and the pipeline had stopped.</p>
+<p><b class="k">Diagnosis.</b> The S3 buckets for the portals were empty (the publish step never ran). ECS stopped tasks showed the <code>db-deploy</code> task exited with 1; its CloudWatch log said "Transaction was deadlocked ... chosen as the deadlock victim". The task created the four databases at the same moment on an empty SQL Server.</p>
+<p><b class="k">Fix.</b> First a retry on deadlock per database. The second run failed differently: Auth deadlocked twice and then hit "Execution Timeout Expired" (default 30 s on <code>CREATE DATABASE</code> on a small instance). Final fix: create the databases one at a time with a 10 minute timeout, keep the retry, publish in parallel.</p>
+<p><b class="k">Lesson.</b> Parallelism that is safe on a warm server can deadlock on a cold one; make every step idempotent so retry is always safe. The failure was contained because the pipeline fails closed (apps never switched).</p></div>
+
+<div class="story"><h3>2. A half-finished release: API up, portals 403</h3>
+<p><b class="k">Situation.</b> Same rebuild: CloudFormation said CREATE_COMPLETE, health checks passed, but users would have seen errors.</p>
+<p><b class="k">Cause.</b> "Stack complete" is not "release complete". The portals are published in a later pipeline step, after the database step that failed.</p>
+<p><b class="k">Fix and lesson.</b> My wait script checks the real contract: stack state, the release id, each portal's <code>config.json</code> returns 200 and each service reports the new release. Define "healthy" from the user's point of view, not the orchestrator's.</p></div>
+
+<div class="story"><h3>3. Sign-in expired in the middle of a long tear-down</h3>
+<p><b class="k">Situation.</b> A scripted tear-down died with "Waiter StackDeleteComplete failed: ExpiredToken" while CloudFormation was still deleting.</p>
+<p><b class="k">Fix.</b> The CLI waiter hid the real cause. I replaced it with my own poll that recognises an expired session, stops with "run aws login and run again", and makes each step resumable (it continues where it stopped). The build script also checks the identity inside its long wait loop.</p>
+<p><b class="k">Lesson.</b> Long-running automation must treat credential expiry as a normal event and be re-runnable.</p></div>
+
+<div class="story"><h3>4. Invalid SQL for the service logins (release #12)</h3>
+<p><b class="k">Situation.</b> The database-split release failed in the database step.</p>
+<p><b class="k">Cause.</b> <code>EXEC()</code> only accepts variables and literals, and I had put expressions inside it.</p>
+<p><b class="k">Resolution.</b> The pipeline stopped before switching the apps, so the previous release kept serving. I built each dynamic statement into a variable first, reproduced it locally against SQL Server, then shipped.</p>
+<p><b class="k">Lesson.</b> Database changes are tested locally with the same tool the pipeline runs; production only sees code that already ran once.</p></div>
+
+<div class="story"><h3>5. Rollback target missing a package (release #15)</h3>
+<p><b class="k">Situation.</b> A release that added a new service (notifications) failed, and the automatic rollback needed the older release to have that package too.</p>
+<p><b class="k">Cause.</b> The helper that copies the package between release folders also copied S3 tags, which the deploy role may not read.</p>
+<p><b class="k">Fix.</b> Copy with <code>--copy-props none</code> and fail loudly with the stack failure reasons instead of silently continuing.</p>
+<p><b class="k">Lesson.</b> Rollback paths need their own tests; I added a drill (<code>simulate_smoke_failure</code>) that fails the smoke test on purpose. Drills: deploy, manual rollback, simulated failure, roll forward all passed, automatic rollback in 2 m 49 s.</p></div>
+
+<div class="story"><h3>6. CloudFormation template too large (release #11)</h3>
+<p><b class="k">Situation.</b> The template grew past the inline limit and the deploy was rejected before anything changed.</p>
+<p><b class="k">Fix.</b> Stage the template through the artifacts bucket (<code>--s3-bucket</code>) so the limit is far higher. Nothing in AWS changed during the failure, which is the best kind of failure.</p></div>
+
+<div class="story"><h3>7. Rate limiter blocked or trusted the wrong client</h3>
+<p><b class="k">Situation.</b> Per-IP limits did not behave: all callers looked alike.</p>
+<p><b class="k">Diagnosis.</b> I added a caller diagnostic to the health endpoint (connection address, <code>X-Forwarded-For</code>, hop count). The header arrives as several values (CloudFront, then API Gateway), so reading only one picked the wrong address.</p>
+<p><b class="k">Fix.</b> Read all values and use a configured number of trusted hops (<code>ForwardedHops</code>). Rolled out in Log mode first, then Enforce, then WAF in Count before Block.</p>
+<p><b class="k">Lesson.</b> Never trust a client-supplied header blindly; roll out security controls observe-first.</p></div>
+
+<div class="story"><h3>8. A finished task that would not exit</h3>
+<p><b class="k">Situation.</b> The <code>db-deploy</code> ECS task finished its work but ran for about 25 minutes more, delaying each database step.</p>
+<p><b class="k">Cause.</b> A DacFx library thread kept the process alive.</p>
+<p><b class="k">Fix.</b> Flush the output and exit explicitly with the right code, so the task ends when the work ends.</p></div>
+
+<div class="story"><h3>9. Slow database step on a small instance</h3>
+<p><b class="k">Situation.</b> The schema compare took about 7 minutes and the database showed credit and memory pressure (<code>db.t3.micro</code>).</p>
+<p><b class="k">Decision.</b> Give the runner task 2 vCPU and 4 GB (it is short-lived), keep the instance small, add alarms on free memory, CPU and storage, and revisit the instance class if deploys slow or memory stays near zero. A conscious cost trade-off, documented.</p></div>
+
+<div class="story"><h3>10. Reliability gaps found in a Well-Architected review</h3>
+<p><b class="k">Finding.</b> No alarms, 1-day backups, no deletion protection.</p>
+<p><b class="k">Fix.</b> 11 Lambda error alarms, 5 dead-letter-queue alarms, API 5xx, database memory, CPU and storage alarms to an SNS topic; 7-day backups; deletion protection with a final snapshot; verified live.</p>
+<p><b class="k">Honest limit.</b> Multi-AZ is not possible on SQL Server Express; it needs Standard edition, a cost decision I flagged instead of hiding. Remaining gaps: RDS encryption, WAF block mode review, alarm email subscription.</p></div>
+
+<div class="story"><h3>11. Small, instructive pipeline bugs</h3>
+<ul>
+  <li>A stray escape character broke the CloudFormation parameter list: found when the deploy ran, fixed in the script.</li>
+  <li>A Dockerfile comment on the same line as <code>COPY</code> was read as arguments: comments now sit on their own line.</li>
+  <li>Windows CLI output ended lines with CRLF, so one bucket looked missing: the script strips carriage returns before using lists.</li>
+  <li>Legacy databases removed safely: a snapshot was taken first and the rollback boundary was documented.</li>
+</ul></div>
+
+<h2>4. Follow-up questions and short answers</h2>
+<table>
+  <tr><th style="width:36%">Question</th><th>Answer</th></tr>
+  <tr><td>How do you roll back a bad release?</td><td>Releases are immutable under a 12-character id. The pipeline snapshots the database, switches the apps, smoke-tests, and on failure redeploys the previous release. By hand: rerun the workflow with the earlier id. The database is not rolled back, so schema changes are expand/contract.</td></tr>
+  <tr><td>What if the database change is the problem?</td><td>Fix forward with a new release; for data damage restore the predeploy snapshot to a new instance. Last resort because it loses recent writes.</td></tr>
+  <tr><td>How do you find the cause fast?</td><td>CloudFormation stack events (first failure, not the cancellations), ECS stopped tasks and their exit codes, the task log stream, S3 and ECR contents for what the pipeline did and did not do, and the health endpoint's release id.</td></tr>
+  <tr><td>How do you avoid repeating an incident?</td><td>Each one ends with a retry, a check, an alarm, a drill or a doc change; the stories above each name which.</td></tr>
+  <tr><td>How do you control cost?</td><td>Small instance sized from evidence, Express edition, and two scripts that take the whole environment down and rebuild it, with a report of what was removed.</td></tr>
+  <tr><td>What would you improve?</td><td>Encrypt RDS, move to Graviton, finish the WAF review, wire the alarm email, add a schema check in CI, and use an Identity Center user instead of root.</td></tr>
+</table>
+
+<h2>5. Commands worth knowing</h2>
+<table>
+  <tr><th style="width:42%">Need</th><th>Where</th></tr>
+  <tr><td>Why a stack operation failed</td><td><code>aws cloudformation describe-stack-events</code>, first FAILED reason</td></tr>
+  <tr><td>Why a Fargate task stopped</td><td><code>aws ecs list-tasks --desired-status STOPPED</code>, <code>describe-tasks</code> (exit code, stoppedReason)</td></tr>
+  <tr><td>What the task printed</td><td>CloudWatch group <code>/omsonaws/ecs</code>, stream <code>db-deploy/db-deploy/&lt;task id&gt;</code></td></tr>
+  <tr><td>Which release is live</td><td>Stack parameter <code>ReleaseId</code>, <code>/api/auth/health</code> on any portal URL</td></tr>
+  <tr><td>Did the release finish</td><td>Portal <code>config.json</code> returns 200; the portal buckets are not empty</td></tr>
+  <tr><td>What is alarming</td><td><code>aws cloudwatch describe-alarms --state-value ALARM</code></td></tr>
+</table>
+
+</body></html>
