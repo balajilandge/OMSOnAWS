@@ -30,6 +30,11 @@ Deploy.NameSuffix = config["Database:NameSuffix"] ?? "";   // test runs only: de
 
 try
 {
+    // Creating databases side by side on a brand-new server deadlocks and can exceed the default 30 s command timeout,
+    // so the (cheap) CREATE DATABASE steps run one after the other first.
+    if (!verifyOnly)
+        foreach (var service in Deploy.Services) await Deploy.EnsureDatabaseAsync(config, service);
+
     // The four databases are independent, so they are deployed at the same time (each publish is CPU-heavy in DacFx).
     await Task.WhenAll(Deploy.Services.Select(service => Task.Run(async () =>
     {
@@ -41,7 +46,6 @@ try
             {
                 try
                 {
-                    await Deploy.EnsureDatabaseAsync(config, service);
                     Deploy.Publish(config, service);
                     await Deploy.EnsureServiceLoginAsync(config, service);
                     break;
@@ -121,7 +125,7 @@ static class Deploy
                 EXEC (@sql);
             END
             SELECT @missing;
-            """, conn);
+            """, conn) { CommandTimeout = 600 };
         cmd.Parameters.AddWithValue("@db", Database(service));
         var created = (int)(await cmd.ExecuteScalarAsync())! == 1;
         if (created) Console.WriteLine($"{Database(service)}: database created");
