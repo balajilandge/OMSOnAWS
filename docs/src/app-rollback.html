@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Application rollback</title>
+<style>
+  @page { size: A4; margin: 14mm 13mm 15mm 13mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1d2433; font-size: 9.8pt; line-height: 1.42; margin: 0; background: #fff; }
+  h1 { font-size: 23pt; margin: 0 0 4px; }
+  h2 { font-size: 13.5pt; margin: 18px 0 8px; padding-bottom: 4px; border-bottom: 2px solid #0f766e; break-after: avoid; }
+  h3 { font-size: 10.8pt; margin: 12px 0 6px; break-after: avoid; }
+  p { margin: 0 0 7px; }
+  ul, ol { margin: 0 0 7px; padding-left: 18px; } li { margin-bottom: 2px; }
+  code { font-family: Consolas, monospace; font-size: 8.5pt; background: #f1f3f6; padding: 0 3px; border-radius: 3px; }
+  table { width: 100%; border-collapse: collapse; margin: 5px 0 11px; font-size: 8.8pt; }
+  th, td { border: 1px solid #d9dee7; padding: 4px 6px; text-align: left; vertical-align: top; }
+  th { background: #f1f3f6; font-weight: 600; }
+  tr { break-inside: avoid; }
+  .cover { border-left: 6px solid #0f766e; padding: 6px 0 6px 16px; margin-bottom: 14px; }
+  .sub { color: #5b6475; font-size: 11pt; }
+  .meta { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0 4px; }
+  .meta div { background: #f1f3f6; border-radius: 6px; padding: 6px 9px; font-size: 8.4pt; color: #5b6475; }
+  .meta b { display: block; font-size: 10.2pt; color: #1d2433; }
+  .callout { background: #e6f4f2; border-radius: 6px; padding: 9px 12px; margin: 8px 0 12px; }
+  .layer { break-after: avoid; }
+  .pb { break-before: page; }
+  .layer td { background: #e6f4f2; font-weight: 700; color: #0f766e; }
+  .svc { font-weight: 600; white-space: nowrap; }
+  .small { font-size: 8.4pt; color: #5b6475; }
+  .keep { break-inside: avoid; }
+  .tag { display: inline-block; font-size: 7.8pt; padding: 0 5px; border-radius: 8px; background: #eef2ff; color: #3730a3; margin-right: 2px; white-space: nowrap; }
+  .no { color: #b91c1c; font-weight: 600; } .later { color: #92400e; font-weight: 600; }
+  svg { width: 100%; height: auto; display: block; margin: 6px 0 10px; }
+  figure { margin: 0 0 8px; break-inside: avoid; } figcaption { font-size: 8.4pt; color: #5b6475; }
+</style>
+</head>
+<body>
+<div class="cover">
+  <h1>Application rollback</h1>
+  <div class="sub">How the Lambdas, batch jobs and portals go back to a previous release, automatically or by hand</div>
+  <div class="meta">
+    <div>Unit of rollback<b>a release id (12-char commit SHA)</b></div>
+    <div>Automatic<b>on a failed deploy or smoke test</b></div>
+    <div>By hand<b>Deploy to AWS, release input</b></div>
+    <div>Live release<b>c1ba51e4916f</b></div>
+  </div>
+</div>
+
+<h2>1. How rollback works</h2>
+<p>Every build is stored once, immutably, under its release id: six Lambda packages, three portal builds, the database package and two container images (batch jobs, db-deploy). A rollback never rebuilds anything: it points the live stack back at an older release that is already stored, then checks it.</p>
+<figure><svg viewBox="0 0 720 240" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#1d2433"><style>.lb{font-size:11px;fill:#475569;font-weight:600}</style><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker></defs><rect x="10" y="10" width="160" height="60" rx="8" fill="#eef2ff" stroke="#4338ca" stroke-width="1.6"/><text x="90.0" y="30.0" text-anchor="middle">Commit on main</text><text x="90.0" y="44.0" text-anchor="middle">release id = first 12</text><text x="90.0" y="58.0" text-anchor="middle">characters of the SHA</text><line x1="170" y1="40" x2="210" y2="40" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="210" y="10" width="270" height="150" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="345.0" y="61.0" text-anchor="middle">Immutable store, one set per release</text><text x="345.0" y="75.0" text-anchor="middle">S3 releases/ID/lambda (6 packages)</text><text x="345.0" y="89.0" text-anchor="middle">S3 releases/ID/web (3 portals)</text><text x="345.0" y="103.0" text-anchor="middle">S3 releases/ID/db + manifest.json</text><text x="345.0" y="117.0" text-anchor="middle">ECR jobs:ID and db-deploy:ID</text><line x1="480" y1="40" x2="520" y2="40" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="520" y="10" width="190" height="150" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.6"/><text x="615.0" y="61.0" text-anchor="middle">Live stack omsonaws</text><text x="615.0" y="75.0" text-anchor="middle">ReleaseId = what the apps run</text><text x="615.0" y="89.0" text-anchor="middle">DbReleaseId = what the DB</text><text x="615.0" y="103.0" text-anchor="middle">package is at</text><text x="615.0" y="117.0" text-anchor="middle">Portals in S3 = one release</text><rect x="210" y="180" width="270" height="44" rx="8" fill="#eef2ff" stroke="#4338ca" stroke-width="1.6"/><text x="345.0" y="206.0" text-anchor="middle">Kept 180 days (S3), last 30 images (ECR)</text><line x1="345" y1="160" x2="345" y2="180" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="520" y="180" width="190" height="44" rx="8" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.6"/><text x="615.0" y="199.0" text-anchor="middle">Rollback = point the live stack back</text><text x="615.0" y="213.0" text-anchor="middle">at an older, untouched release</text><line x1="615" y1="160" x2="615" y2="180" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/></svg><figcaption>Figure 1. A release and where it lives. The stack parameters decide which release is running.</figcaption></figure>
+
+<table>
+  <tr><th style="width:22%">Component</th><th style="width:40%">What a rollback does</th><th>Notes</th></tr>
+  <tr><td><b>Lambdas</b> (auth, kyc, cash, orders, notify, chat and their SQS consumers)</td><td>CloudFormation update with <code>ReleaseId</code> = older release; the functions load that release's package from S3.</td><td>A failed stack update rolls itself back automatically.</td></tr>
+  <tr><td><b>Batch jobs</b> (deposits, withdrawals, APX sync)</td><td>The same update points the task definitions at the older image tag in ECR.</td><td>A run already in progress finishes on the old code.</td></tr>
+  <tr><td><b>Portals</b> (3 apps x 2 tenants)</td><td>The older build is copied from S3 to the portal buckets, the per-tenant <code>config.json</code> is rewritten and CloudFront is invalidated.</td><td>Bundles are hashed and cached; <code>index.html</code> and config are always revalidated, so users get the old build at the next load.</td></tr>
+  <tr><td><b>Database</b></td><td>Not touched. <code>DbReleaseId</code> stays where it is.</td><td>Backward-compatible schema changes make this safe; see the database document.</td></tr>
+</table>
+
+<h2 class="pb">2. Automatic rollback</h2>
+<figure><svg viewBox="0 0 720 474" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#1d2433"><style>.lb{font-size:11px;fill:#475569;font-weight:600}</style><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker></defs><rect x="150" y="10" width="300" height="46" rx="8" fill="#eef2ff" stroke="#4338ca" stroke-width="1.6"/><text x="300.0" y="37.0" text-anchor="middle">New release: DB step done, then switch</text><line x1="300.0" y1="56" x2="300.0" y2="78" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="150" y="78" width="300" height="46" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="105.0" text-anchor="middle">Deploy Lambdas + batch jobs (CloudFormation update)</text><line x1="300.0" y1="124" x2="300.0" y2="146" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="150" y="146" width="300" height="46" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="173.0" text-anchor="middle">Publish portals (S3 sync + CloudFront invalidation)</text><line x1="300.0" y1="192" x2="300.0" y2="214" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><polygon points="300.0,214 450,254.0 300.0,294 150,254.0" fill="#fef3c7" stroke="#b45309" stroke-width="1.6"/><text x="300.0" y="251.0" text-anchor="middle">Smoke test (10 tries, 15 s apart)</text><text x="300.0" y="265.0" text-anchor="middle">all steps passed?</text><line x1="450" y1="254" x2="520" y2="254" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="456" y="248" class="lb">yes</text><rect x="520" y="226" width="190" height="56" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.6"/><text x="615.0" y="251.0" text-anchor="middle">Release is live</text><text x="615.0" y="265.0" text-anchor="middle">summary written</text><line x1="300.0" y1="294" x2="300.0" y2="316" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="308.0" y="310" class="lb">no (or an earlier step failed)</text><rect x="110" y="316" width="380" height="70" rx="8" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.6"/><text x="300.0" y="341.0" text-anchor="middle">Roll back to PREVIOUS release</text><text x="300.0" y="355.0" text-anchor="middle">1  deploy-stack(previous, current DB release)</text><text x="300.0" y="369.0" text-anchor="middle">2  publish-web(previous)   3  smoke(previous)</text><line x1="300.0" y1="386" x2="300.0" y2="408" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="110" y="408" width="380" height="56" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="426.0" text-anchor="middle">Workflow is marked failed on purpose</text><text x="300.0" y="440.0" text-anchor="middle">the summary says: rolled back to PREVIOUS</text><text x="300.0" y="454.0" text-anchor="middle">database stays migrated (see DB document)</text></svg><figcaption>Figure 2. After the database step the pipeline switches the apps; any failing step triggers the rollback to the release that was live before.</figcaption></figure>
+<ul>
+  <li>The smoke test checks, for both tenants: every portal serves its index and the right tenant config for this release, every service reports healthy on this release, and each tenant sees only its own funds.</li>
+  <li>It runs up to 10 times, 15 seconds apart, because CloudFront and Lambdas take a moment to settle.</li>
+  <li>The rollback redeploys the previous release, publishes its portals, and smoke-tests it again before the run ends.</li>
+  <li><b>Drill:</b> run the workflow with <code>simulate_smoke_failure</code> ticked to fail the smoke test on purpose and watch the rollback work.</li>
+  <li>There is no automatic rollback for the very first release of an empty environment (no previous release exists).</li>
+</ul>
+
+<h2 class="pb">3. Manual rollback</h2>
+<figure><svg viewBox="0 0 720 630" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#1d2433"><style>.lb{font-size:11px;fill:#475569;font-weight:600}</style><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker></defs><rect x="150" y="10" width="300" height="46" rx="8" fill="#eef2ff" stroke="#4338ca" stroke-width="1.6"/><text x="300.0" y="37.0" text-anchor="middle">Problem seen in a live release</text><line x1="300.0" y1="56" x2="300.0" y2="78" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="150" y="78" width="300" height="56" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="103.0" text-anchor="middle">Pick the target: the last good release id</text><text x="300.0" y="117.0" text-anchor="middle">(Actions history, or GitHub commit list: 12 chars)</text><line x1="300.0" y1="134" x2="300.0" y2="156" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="150" y="156" width="300" height="56" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="181.0" text-anchor="middle">Actions, Deploy to AWS, Run workflow</text><text x="300.0" y="195.0" text-anchor="middle">release = that id</text><line x1="300.0" y1="212" x2="300.0" y2="234" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><polygon points="300.0,234 450,274.0 300.0,314 150,274.0" fill="#fef3c7" stroke="#b45309" stroke-width="1.6"/><text x="300.0" y="271.0" text-anchor="middle">check-release: manifest.json</text><text x="300.0" y="285.0" text-anchor="middle">exists in S3?</text><line x1="450" y1="274" x2="520" y2="274" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="456" y="268" class="lb">no</text><rect x="520" y="242" width="190" height="64" rx="8" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.6"/><text x="615.0" y="264.0" text-anchor="middle">Stop: release expired or</text><text x="615.0" y="278.0" text-anchor="middle">never built. Use fix-forward</text><text x="615.0" y="292.0" text-anchor="middle">(push a corrected commit)</text><line x1="300.0" y1="314" x2="300.0" y2="336" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="308.0" y="328" class="lb">yes</text><rect x="150" y="336" width="300" height="56" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="361.0" text-anchor="middle">Redeploy mode: build and DB step skipped</text><text x="300.0" y="375.0" text-anchor="middle">stack gets target app release, DB release unchanged</text><line x1="300.0" y1="392" x2="300.0" y2="414" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="150" y="414" width="300" height="46" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="441.0" text-anchor="middle">Switch Lambdas and jobs, publish portals</text><line x1="300.0" y1="460" x2="300.0" y2="482" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><polygon points="300.0,482 450,517.0 300.0,552 150,517.0" fill="#fef3c7" stroke="#b45309" stroke-width="1.6"/><text x="300.0" y="521.0" text-anchor="middle">Smoke test passes?</text><line x1="450" y1="517" x2="520" y2="517" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="456" y="511" class="lb">no</text><rect x="520" y="487" width="190" height="60" rx="8" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.6"/><text x="615.0" y="507.0" text-anchor="middle">Automatic rollback to the</text><text x="615.0" y="521.0" text-anchor="middle">release that was live before</text><text x="615.0" y="535.0" text-anchor="middle">(the one you were leaving)</text><line x1="300.0" y1="552" x2="300.0" y2="574" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="308.0" y="566" class="lb">yes</text><rect x="150" y="574" width="300" height="46" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.6"/><text x="300.0" y="601.0" text-anchor="middle">Verify: health shows the target release</text></svg><figcaption>Figure 3. Rolling back by hand to a known-good release.</figcaption></figure>
+<ol>
+  <li>Find the last good release id: the GitHub <i>Actions</i> history of <i>Deploy to AWS</i> (the release is the first 12 characters of the commit SHA), or the commit list.</li>
+  <li><i>Actions, Deploy to AWS, Run workflow</i>, enter it in <code>release</code>, run. The build and database steps are skipped, so it takes minutes, not an hour.</li>
+  <li>Wait for the run to finish green, then confirm: the service health endpoint (<code>/api/auth/health</code> on any portal URL) shows the target release, and the stack parameter <code>ReleaseId</code> matches.</li>
+</ol>
+
+<h2>4. Limits to know</h2>
+<table>
+  <tr><th style="width:30%">Limit</th><th>Consequence and what to do</th></tr>
+  <tr><td>Releases are kept 180 days in S3 and the last 30 images in ECR</td><td>Older releases cannot be redeployed; use fix-forward instead.</td></tr>
+  <tr><td>The database is not rolled back</td><td>The old code must run on the newer schema (expand/contract). If it cannot, fix forward or restore a snapshot.</td></tr>
+  <tr><td>A rebuilt environment starts empty</td><td>After a tear-down and rebuild there is only the new release; there is no earlier release to return to until the next deploy.</td></tr>
+  <tr><td>One deploy at a time</td><td>The pipeline uses a concurrency group; a rollback queues behind a running deploy and is never cancelled mid-way.</td></tr>
+  <tr><td>Sessions and in-flight work</td><td>Requests in progress during the switch may fail once; batch runs already started finish on the code they began with.</td></tr>
+</table>
+
+<h2>5. Where to look</h2>
+<table>
+  <tr><td style="width:26%">Pipeline and rollback step</td><td><code>.github/workflows/deploy.yml</code> (jobs <i>build</i> and <i>deploy</i>)</td></tr>
+  <tr><td>Commands</td><td><code>infra/scripts/release.sh</code>: check-release, deploy-stack, publish-web, smoke, current</td></tr>
+  <tr><td>Retention</td><td><code>infra/bootstrap.yml</code> (S3 lifecycle 180 days, ECR keep 30)</td></tr>
+  <tr><td>Related</td><td><code>docs/OMS-Database-Deployment-and-Rollback.pdf</code></td></tr>
+</table>
+
+</body></html>

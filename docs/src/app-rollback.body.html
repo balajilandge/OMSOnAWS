@@ -1,0 +1,58 @@
+<div class="cover">
+  <h1>Application rollback</h1>
+  <div class="sub">How the Lambdas, batch jobs and portals go back to a previous release, automatically or by hand</div>
+  <div class="meta">
+    <div>Unit of rollback<b>a release id (12-char commit SHA)</b></div>
+    <div>Automatic<b>on a failed deploy or smoke test</b></div>
+    <div>By hand<b>Deploy to AWS, release input</b></div>
+    <div>Live release<b>c1ba51e4916f</b></div>
+  </div>
+</div>
+
+<h2>1. How rollback works</h2>
+<p>Every build is stored once, immutably, under its release id: six Lambda packages, three portal builds, the database package and two container images (batch jobs, db-deploy). A rollback never rebuilds anything: it points the live stack back at an older release that is already stored, then checks it.</p>
+<figure>@@SVG1@@<figcaption>Figure 1. A release and where it lives. The stack parameters decide which release is running.</figcaption></figure>
+
+<table>
+  <tr><th style="width:22%">Component</th><th style="width:40%">What a rollback does</th><th>Notes</th></tr>
+  <tr><td><b>Lambdas</b> (auth, kyc, cash, orders, notify, chat and their SQS consumers)</td><td>CloudFormation update with <code>ReleaseId</code> = older release; the functions load that release's package from S3.</td><td>A failed stack update rolls itself back automatically.</td></tr>
+  <tr><td><b>Batch jobs</b> (deposits, withdrawals, APX sync)</td><td>The same update points the task definitions at the older image tag in ECR.</td><td>A run already in progress finishes on the old code.</td></tr>
+  <tr><td><b>Portals</b> (3 apps x 2 tenants)</td><td>The older build is copied from S3 to the portal buckets, the per-tenant <code>config.json</code> is rewritten and CloudFront is invalidated.</td><td>Bundles are hashed and cached; <code>index.html</code> and config are always revalidated, so users get the old build at the next load.</td></tr>
+  <tr><td><b>Database</b></td><td>Not touched. <code>DbReleaseId</code> stays where it is.</td><td>Backward-compatible schema changes make this safe; see the database document.</td></tr>
+</table>
+
+<h2 class="pb">2. Automatic rollback</h2>
+<figure>@@SVG2@@<figcaption>Figure 2. After the database step the pipeline switches the apps; any failing step triggers the rollback to the release that was live before.</figcaption></figure>
+<ul>
+  <li>The smoke test checks, for both tenants: every portal serves its index and the right tenant config for this release, every service reports healthy on this release, and each tenant sees only its own funds.</li>
+  <li>It runs up to 10 times, 15 seconds apart, because CloudFront and Lambdas take a moment to settle.</li>
+  <li>The rollback redeploys the previous release, publishes its portals, and smoke-tests it again before the run ends.</li>
+  <li><b>Drill:</b> run the workflow with <code>simulate_smoke_failure</code> ticked to fail the smoke test on purpose and watch the rollback work.</li>
+  <li>There is no automatic rollback for the very first release of an empty environment (no previous release exists).</li>
+</ul>
+
+<h2 class="pb">3. Manual rollback</h2>
+<figure>@@SVG3@@<figcaption>Figure 3. Rolling back by hand to a known-good release.</figcaption></figure>
+<ol>
+  <li>Find the last good release id: the GitHub <i>Actions</i> history of <i>Deploy to AWS</i> (the release is the first 12 characters of the commit SHA), or the commit list.</li>
+  <li><i>Actions, Deploy to AWS, Run workflow</i>, enter it in <code>release</code>, run. The build and database steps are skipped, so it takes minutes, not an hour.</li>
+  <li>Wait for the run to finish green, then confirm: the service health endpoint (<code>/api/auth/health</code> on any portal URL) shows the target release, and the stack parameter <code>ReleaseId</code> matches.</li>
+</ol>
+
+<h2>4. Limits to know</h2>
+<table>
+  <tr><th style="width:30%">Limit</th><th>Consequence and what to do</th></tr>
+  <tr><td>Releases are kept 180 days in S3 and the last 30 images in ECR</td><td>Older releases cannot be redeployed; use fix-forward instead.</td></tr>
+  <tr><td>The database is not rolled back</td><td>The old code must run on the newer schema (expand/contract). If it cannot, fix forward or restore a snapshot.</td></tr>
+  <tr><td>A rebuilt environment starts empty</td><td>After a tear-down and rebuild there is only the new release; there is no earlier release to return to until the next deploy.</td></tr>
+  <tr><td>One deploy at a time</td><td>The pipeline uses a concurrency group; a rollback queues behind a running deploy and is never cancelled mid-way.</td></tr>
+  <tr><td>Sessions and in-flight work</td><td>Requests in progress during the switch may fail once; batch runs already started finish on the code they began with.</td></tr>
+</table>
+
+<h2>5. Where to look</h2>
+<table>
+  <tr><td style="width:26%">Pipeline and rollback step</td><td><code>.github/workflows/deploy.yml</code> (jobs <i>build</i> and <i>deploy</i>)</td></tr>
+  <tr><td>Commands</td><td><code>infra/scripts/release.sh</code>: check-release, deploy-stack, publish-web, smoke, current</td></tr>
+  <tr><td>Retention</td><td><code>infra/bootstrap.yml</code> (S3 lifecycle 180 days, ECR keep 30)</td></tr>
+  <tr><td>Related</td><td><code>docs/OMS-Database-Deployment-and-Rollback.pdf</code></td></tr>
+</table>
