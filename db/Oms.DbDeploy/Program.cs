@@ -35,9 +35,23 @@ try
     {
         if (!verifyOnly)
         {
-            await Deploy.EnsureDatabaseAsync(config, service);
-            Deploy.Publish(config, service);
-            await Deploy.EnsureServiceLoginAsync(config, service);
+            // Creating the databases side by side on a brand-new server can make SQL Server pick one of the sessions as a
+            // deadlock victim ("Rerun the transaction"). Every step is safe to repeat, so just run the database again.
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    await Deploy.EnsureDatabaseAsync(config, service);
+                    Deploy.Publish(config, service);
+                    await Deploy.EnsureServiceLoginAsync(config, service);
+                    break;
+                }
+                catch (Exception ex) when (attempt < 4 && ex.ToString().Contains("deadlock", StringComparison.OrdinalIgnoreCase))
+                {
+                    Console.WriteLine($"{service}: deadlock on attempt {attempt}, trying again");
+                    await Task.Delay(TimeSpan.FromSeconds(5 * attempt));
+                }
+            }
         }
         await Verify.ModelMatchesSchemaAsync(config, service);
     })));

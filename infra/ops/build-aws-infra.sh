@@ -97,6 +97,7 @@ wait_until_live() {
   log "4/4  Waiting for release $RELEASE to go live (up to $TIMEOUT_MIN minutes; first build is usually 30-45)"
   local deadline=$(( $(date +%s) + TIMEOUT_MIN * 60 )) st rel last=""
   while [ "$(date +%s)" -lt "$deadline" ]; do
+    aws sts get-caller-identity >/dev/null 2>&1 || die "Your AWS sign-in expired. Run: aws login --region $AWS_REGION  then run this script again (it skips finished steps and keeps waiting for release $RELEASE)."
     st="$(stack_status "$APP_STACK")"; rel="$(stack_param "$APP_STACK" ReleaseId)"
     case "$st" in
       ROLLBACK_COMPLETE|CREATE_FAILED|DELETE_*|*_FAILED)

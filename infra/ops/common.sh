@@ -67,3 +67,20 @@ show_stack_failures() {
     --query "StackEvents[?contains(ResourceStatus,'FAILED') && ResourceStatusReason!='Resource update cancelled'].[Timestamp,LogicalResourceId,ResourceStatus,ResourceStatusReason]" \
     2>/dev/null | tail -n 15 || true
 }
+
+# Waits for a stack operation to leave *_IN_PROGRESS. Unlike "aws cloudformation wait" it notices an expired sign-in
+# and says so, instead of failing with a confusing waiter error half-way through a long delete.
+wait_stack_gone() {  # <stack>  (returns 0 when the stack is gone, 1 when the delete failed)
+  local st out
+  while :; do
+    out="$(aws cloudformation describe-stacks --stack-name "$1" --query "Stacks[0].StackStatus" --output text 2>&1)" || true
+    case "$out" in
+      *ExpiredToken*|*"session has expired"*) die "Your AWS sign-in expired. Run: aws login --region $AWS_REGION  then run this script again; it continues where it stopped." ;;
+      *"does not exist"*) return 0 ;;
+      DELETE_IN_PROGRESS) ;;
+      DELETE_FAILED) return 1 ;;
+      *) st="$out"; warn "unexpected state: $st" ;;
+    esac
+    sleep 30
+  done
+}

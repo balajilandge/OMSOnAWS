@@ -86,7 +86,7 @@ delete_stack() {
   if [ "$DRY_RUN" = 1 ]; then info "[dry-run] would delete stack $stack (now $st)"; return 0; fi
   info "deleting stack $stack (now $st); CloudFront and the database make this slow, usually 15-30 minutes"
   [ "$st" = DELETE_IN_PROGRESS ] || aws cloudformation delete-stack --stack-name "$stack" ${role:+--role-arn "$role"}
-  if ! aws cloudformation wait stack-delete-complete --stack-name "$stack"; then
+  if ! wait_stack_gone "$stack"; then
     show_stack_failures "$stack"
     return 1
   fi
@@ -194,9 +194,11 @@ step_bootstrap_stack() {
 step_verify() {
   log "4/5  Checking nothing is left"
   local left=0 out
+  VERIFY_ROWS=""
   report() { # <label> <value>
     local v; v="$(nz "$2")"
-    if [ -n "$v" ]; then warn "$1 still present: $v"; left=1; fi
+    if [ -n "$v" ]; then warn "$1 still present: $v"; left=1; VERIFY_ROWS+="| $1 | STILL PRESENT: ${v//$'\t'/ } |"$'\n'
+    else VERIFY_ROWS+="| $1 | none left |"$'\n'; fi
   }
   report "stacks"            "$(aws cloudformation list-stacks --query "StackSummaries[?starts_with(StackName,'$APP_STACK') && StackStatus!='DELETE_COMPLETE'].StackName" --output text 2>/dev/null)"
   report "buckets"           "$(aws s3api list-buckets --query "Buckets[?starts_with(Name,'$APP_STACK-')].Name" --output text 2>/dev/null)"
@@ -220,20 +222,119 @@ step_verify() {
   return $left
 }
 
+# ---------- report ----------
+REPO="$(cd "$HERE/../.." && pwd)"
+REPORT_DIR="${REPORT_DIR:-$REPO/docs/reports}"
+BEFORE="$(mktemp -d)"
+STARTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+# Records what exists, before anything is deleted, so the report can list what was taken down.
+capture_before() {
+  local st
+  for st in "$APP_STACK" "$BOOT_STACK"; do
+    aws cloudformation list-stack-resources --stack-name "$st"       --query "StackResourceSummaries[].[ResourceType,LogicalResourceId,PhysicalResourceId]" --output text > "$BEFORE/$st.tsv" 2>/dev/null || : > "$BEFORE/$st.tsv"
+  done
+  aws rds describe-db-instances --query "DBInstances[?starts_with(DBInstanceIdentifier,'$APP_STACK')].[DBInstanceIdentifier,DBInstanceClass,Engine,AllocatedStorage,MultiAZ,BackupRetentionPeriod]" --output text > "$BEFORE/db.tsv" 2>/dev/null || : > "$BEFORE/db.tsv"
+  aws rds describe-db-snapshots --query "DBSnapshots[?starts_with(DBSnapshotIdentifier,'$APP_STACK') || starts_with(DBSnapshotIdentifier,'rds:$APP_STACK')].[DBSnapshotIdentifier,SnapshotType,AllocatedStorage]" --output text > "$BEFORE/snapshots.tsv" 2>/dev/null || : > "$BEFORE/snapshots.tsv"
+  aws secretsmanager list-secrets --include-planned-deletion --query "SecretList[?starts_with(Name,'$APP_STACK/')].Name" --output text | tr '\t' '\n' > "$BEFORE/secrets.txt" 2>/dev/null || : > "$BEFORE/secrets.txt"
+  MSYS_NO_PATHCONV=1 aws logs describe-log-groups --log-group-name-prefix "/aws/lambda/$APP_STACK" --query "logGroups[].logGroupName" --output text | tr '\t' '\n' > "$BEFORE/logs.txt" 2>/dev/null || : > "$BEFORE/logs.txt"
+  MSYS_NO_PATHCONV=1 aws logs describe-log-groups --log-group-name-prefix "/$APP_STACK" --query "logGroups[].logGroupName" --output text | tr '\t' '\n' >> "$BEFORE/logs.txt" 2>/dev/null || :
+  aws s3api list-buckets --query "Buckets[?starts_with(Name,'$APP_STACK-')].Name" --output text | tr '\t' '\n' > "$BEFORE/buckets.txt" 2>/dev/null || : > "$BEFORE/buckets.txt"
+  : > "$BEFORE/ecr.txt"
+  local r n
+  for r in $(aws ecr describe-repositories --query "repositories[?starts_with(repositoryName,'$APP_STACK/')].repositoryName" --output text 2>/dev/null); do
+    [ "$r" = None ] && continue
+    n="$(aws ecr list-images --repository-name "$r" --query 'length(imageIds)' --output text 2>/dev/null || echo ?)"
+    echo "$r|$n" >> "$BEFORE/ecr.txt"
+  done
+}
+
+write_report() {  # <result: clean|leftovers>
+  mkdir -p "$REPORT_DIR"
+  local f="$REPORT_DIR/teardown-report-$(date -u +%Y%m%d-%H%M).md" ended; ended="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  {
+    echo "# AWS tear-down report"
+    echo
+    echo "- Account: $ACCOUNT_ID, region $AWS_REGION"
+    echo "- Started: $STARTED (UTC)   Finished: $ended (UTC)"
+    case "$1" in
+      clean) echo "- Result: everything was taken down, nothing from the OMS environment is left" ;;
+      dryrun) echo "- Result: DRY RUN PREVIEW, nothing was deleted" ;;
+      *) echo "- Result: FINISHED WITH LEFTOVERS, see the checks below" ;;
+    esac
+    echo
+    echo "## Stacks deleted"
+    echo "| Stack | State before | State now |"
+    echo "|---|---|---|"
+    echo "| $APP_STACK | $(cat "$BEFORE/state-app" 2>/dev/null) | $(stack_status "$APP_STACK") |"
+    echo "| $BOOT_STACK | $(cat "$BEFORE/state-boot" 2>/dev/null) | $(stack_status "$BOOT_STACK") |"
+    echo
+    echo "## Resources that were in the stacks"
+    local st total
+    for st in "$APP_STACK" "$BOOT_STACK"; do
+      total="$(wc -l < "$BEFORE/$st.tsv" | tr -d ' ')"
+      echo "### $st ($total resources)"
+      echo "| Type | Count |"
+      echo "|---|---|"
+      cut -f1 "$BEFORE/$st.tsv" | sort | uniq -c | sort -rn | awk '{printf "| %s | %s |\n", $2, $1}'
+      echo
+    done
+    echo "## Data and extras removed outside the stacks"
+    echo "- Database: $(awk '{printf "%s (%s, %s, %s GB, Multi-AZ %s, %s days of backups)", $1,$2,$3,$4,$5,$6}' "$BEFORE/db.tsv")"
+    echo "- Snapshots and backups deleted: $(wc -l < "$BEFORE/snapshots.tsv" | tr -d ' ')"
+    sed 's/^/  - /' "$BEFORE/snapshots.tsv" | awk -F'\t' '{printf "%s (%s, %s GB)\n", $1,$2,$3}'
+    echo "- Secrets deleted without recovery window: $(grep -c . "$BEFORE/secrets.txt" || true)"
+    sed 's/^/  - /' "$BEFORE/secrets.txt"
+    echo "- Log groups deleted: $(grep -c . "$BEFORE/logs.txt" || true)"
+    echo "- Buckets emptied and deleted:"
+    sed 's/^/  - /' "$BEFORE/buckets.txt"
+    echo "- Container repositories deleted (images in each):"
+    awk -F'|' '{printf "  - %s (%s images)\n", $1, $2}' "$BEFORE/ecr.txt"
+    echo
+    echo "## Check after the tear-down"
+    echo "| Resource type | Result |"
+    echo "|---|---|"
+    printf '%s' "$VERIFY_ROWS"
+    echo
+    echo "## Kept on purpose"
+    echo "- IAM OIDC provider $OIDC_URL and IAM role $GITHUB_ROLE (free; the GitHub pipeline signs in through them)"
+    echo "- The account's default VPC and its subnets"
+    echo "- GitHub repository variables and the repository itself"
+    echo
+    echo "## Full resource list that existed"
+    for st in "$APP_STACK" "$BOOT_STACK"; do
+      echo "### $st"
+      echo '```'
+      awk -F'\t' '{printf "%-34s %-34s %s\n", $1,$2,$3}' "$BEFORE/$st.tsv"
+      echo '```'
+    done
+  } > "$f"
+  REPORT_FILE="$f"
+  info "Report written: $f"
+}
+
 if [ "$DRY_RUN" = 1 ]; then log "Tear down the OMS environment on AWS (dry run: nothing is deleted)"; else log "Tear down the OMS environment on AWS"; fi
 require_tools
 require_account
 inventory
 confirm
+capture_before
+stack_status "$APP_STACK" > "$BEFORE/state-app"; stack_status "$BOOT_STACK" > "$BEFORE/state-boot"
 
 step_application_stack
 step_leftovers_of_app_stack
 step_bootstrap_stack
-if [ "$DRY_RUN" = 1 ]; then log "Dry run finished"; exit 0; fi
+if [ "$DRY_RUN" = 1 ]; then
+  REPORT_DIR="$(mktemp -d)"; VERIFY_ROWS="| (dry run) | not checked |"$'\n'
+  write_report dryrun
+  log "Dry run finished (preview of the report: $REPORT_FILE)"; exit 0
+fi
 
 if step_verify; then
+  write_report clean
   log "5/5  Done. Nothing from the OMS environment is left, so nothing bills."
 else
+  write_report leftovers
   log "5/5  Finished with leftovers (see warnings above). Run this script again; it continues where it stopped."
   exit 2
 fi
