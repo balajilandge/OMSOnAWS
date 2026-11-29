@@ -1,0 +1,412 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2400 1900" width="2400" height="1900">
+<style>text{font-family:"Segoe UI",Arial,sans-serif;fill:#1d2433}.t{font-size:13.5px;font-weight:700}.s{font-size:11.6px;fill:#374151}.reg{font-size:13px;font-weight:700;fill:#374151;letter-spacing:.5px}.h{font-size:27px;font-weight:700}.sub{font-size:14px;fill:#4b5563}.num{font-size:11.5px;font-weight:700;fill:#fff}.lbl{font-size:11.5px;font-weight:600;fill:#1e3a8a;paint-order:stroke;stroke:#fff;stroke-width:3px}</style>
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#374151"/></marker></defs>
+<rect width="2400" height="1900" fill="#ffffff"/>
+<text x="30" y="44" class="h">OMS on AWS: architecture block diagram, from the web browser to the background jobs</text>
+<text x="30" y="70" class="sub">Multi-tenant fund order management (tenants ALC and ARC) · AWS us-east-1 · numbered arrows follow one request (see the box in the middle) · dashed boxes are placeholders or optional</text>
+<rect x="20" y="100" width="230" height="1130" rx="14" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="8 5"/>
+<text x="34" y="122" class="reg">CLIENT · WEB BROWSERS</text>
+<rect x="35" y="140" width="200" height="106" rx="9" fill="#eef2ff" stroke="#4338ca" stroke-width="1.6"/>
+<text x="47" y="161" class="t">Onboarding portal</text>
+<text x="47" y="181" class="s">Angular single-page app</text>
+<text x="47" y="197" class="s">register, verify the mobile</text>
+<text x="47" y="213" class="s">with an SMS code, submit the</text>
+<text x="47" y="229" class="s">KYC application</text>
+<rect x="35" y="262" width="200" height="122" rx="9" fill="#eef2ff" stroke="#4338ca" stroke-width="1.6"/>
+<text x="47" y="283" class="t">Customer portal</text>
+<text x="47" y="303" class="s">Angular single-page app</text>
+<text x="47" y="319" class="s">cash balance and statements</text>
+<text x="47" y="335" class="s">deposit and withdraw requests</text>
+<text x="47" y="351" class="s">place and cancel fund orders</text>
+<text x="47" y="367" class="s">portfolio and chat assistant</text>
+<rect x="35" y="400" width="200" height="106" rx="9" fill="#eef2ff" stroke="#4338ca" stroke-width="1.6"/>
+<text x="47" y="421" class="t">Back-office portal</text>
+<text x="47" y="441" class="s">Angular single-page app</text>
+<text x="47" y="457" class="s">staff: review KYC, all orders,</text>
+<text x="47" y="473" class="s">cash requests, administration</text>
+<text x="47" y="489" class="s">role BackOffice</text>
+<rect x="35" y="524" width="200" height="106" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="47" y="545" class="t">Same for every portal</text>
+<text x="47" y="565" class="s">loads /config.json first</text>
+<text x="47" y="581" class="s">(tenant, API base, release id)</text>
+<text x="47" y="597" class="s">sends the sign-in token (JWT)</text>
+<text x="47" y="613" class="s">on every API call</text>
+<rect x="35" y="650" width="200" height="106" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="47" y="671" class="t">Six portal URLs</text>
+<text x="47" y="691" class="s">ALC and ARC, three each:</text>
+<text x="47" y="707" class="s">onboarding, customer,</text>
+<text x="47" y="723" class="s">back office. The URL alone</text>
+<text x="47" y="739" class="s">decides the tenant.</text>
+<rect x="35" y="1070" width="200" height="92" rx="9" fill="#f3f4f6" stroke="#6b7280" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="47" y="1091" class="t">Developer (SSMS)</text>
+<text x="47" y="1111" class="s">port-forward through SSM to</text>
+<text x="47" y="1127" class="s">the database; optional bastion</text>
+<text x="47" y="1143" class="s">EC2, no inbound ports</text>
+<rect x="290" y="100" width="420" height="580" rx="14" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="8 5"/>
+<text x="304" y="122" class="reg">EDGE · GLOBAL</text>
+<rect x="305" y="135" width="390" height="142" rx="9" fill="#f3e8ff" stroke="#7e22ce" stroke-width="1.6"/>
+<text x="317" y="156" class="t">AWS WAF · web ACL (CloudFront scope)</text>
+<text x="317" y="176" class="s">SignInFloodPerIp: 20 requests / 60 s per IP</text>
+<text x="317" y="192" class="s">   on /api/auth/login and /register</text>
+<text x="317" y="208" class="s">AWS managed rules: IP reputation, known bad</text>
+<text x="317" y="224" class="s">   inputs, common rule set</text>
+<text x="317" y="240" class="s">Count mode today; Block when WafMode = Block</text>
+<rect x="305" y="292" width="390" height="262" rx="9" fill="#f3e8ff" stroke="#7e22ce" stroke-width="1.6"/>
+<text x="317" y="313" class="t">Amazon CloudFront · 6 distributions</text>
+<text x="317" y="333" class="s">ALC and ARC x onboarding, customer, back office</text>
+<text x="317" y="349" class="s">HTTPS only, HTTP/2 + HTTP/3, PriceClass_100</text>
+<text x="317" y="365" class="s">Viewer-request CloudFront Function (per tenant):</text>
+<text x="317" y="381" class="s">   path without file extension -&gt; /index.html</text>
+<text x="317" y="397" class="s">   /config.json -&gt; /config.&lt;tenant&gt;.json</text>
+<text x="317" y="413" class="s">Default behavior: S3 origin through OAC,</text>
+<text x="317" y="429" class="s">   CachingOptimized, gzip</text>
+<text x="317" y="445" class="s">Behavior /api/*: API Gateway origin, no cache,</text>
+<text x="317" y="461" class="s">   GET POST PUT PATCH DELETE OPTIONS</text>
+<text x="317" y="477" class="s">   adds header X-Oms-Tenant: ALC or ARC</text>
+<text x="317" y="493" class="s">   (overwrites anything the browser sent)</text>
+<rect x="305" y="568" width="390" height="96" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="317" y="589" class="t">Tenant isolation starts here</text>
+<text x="317" y="609" class="s">The tenant comes from the CloudFront header</text>
+<text x="317" y="625" class="s">and the token claim, never from browser input;</text>
+<text x="317" y="641" class="s">the smoke test checks each tenant sees only its own data</text>
+<rect x="750" y="100" width="360" height="580" rx="14" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="8 5"/>
+<text x="764" y="122" class="reg">ORIGINS</text>
+<rect x="765" y="135" width="330" height="142" rx="9" fill="#ecfdf5" stroke="#047857" stroke-width="1.6"/>
+<text x="777" y="156" class="t">Amazon S3 · portal buckets (3)</text>
+<text x="777" y="176" class="s">onboarding · customer · backoffice</text>
+<text x="777" y="192" class="s">one Angular build serves both tenants</text>
+<text x="777" y="208" class="s">config.alc.json and config.arc.json</text>
+<text x="777" y="224" class="s">private: read only through CloudFront</text>
+<text x="777" y="240" class="s">published by the pipeline per release</text>
+<rect x="765" y="330" width="330" height="158" rx="9" fill="#f3e8ff" stroke="#7e22ce" stroke-width="1.6"/>
+<text x="777" y="351" class="t">Amazon API Gateway · HTTP API</text>
+<text x="777" y="371" class="s">ANY /api/{service}/{proxy+}</text>
+<text x="777" y="387" class="s">   auth, kyc, cash, orders, notify, chat</text>
+<text x="777" y="403" class="s">throttle 50 requests/s, burst 100</text>
+<text x="777" y="419" class="s">Swagger at /api/{service}/swagger</text>
+<text x="777" y="435" class="s">Lambda proxy integrations (payload v2)</text>
+<text x="777" y="451" class="s">alarm on 5xx errors</text>
+<rect x="765" y="520" width="330" height="144" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="777" y="541" class="t">Not in the path</text>
+<text x="777" y="561" class="s">no load balancer</text>
+<text x="777" y="577" class="s">no EC2 web servers</text>
+<text x="777" y="593" class="s">no NAT gateway</text>
+<text x="777" y="609" class="s">no always-on containers for the API</text>
+<rect x="1150" y="100" width="600" height="740" rx="14" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="8 5"/>
+<text x="1164" y="122" class="reg">AWS LAMBDA · .NET 10 MICROSERVICES (each = API function + events function)</text>
+<rect x="1165" y="135" width="570" height="520" rx="14" fill="none" stroke="#c2410c" stroke-width="1.5" stroke-dasharray="8 5"/>
+<text x="1179" y="157" class="reg">DEFAULT VPC · security groups · interface endpoints, no NAT</text>
+<rect x="1180" y="165" width="275" height="150" rx="9" fill="#fff4e5" stroke="#c2410c" stroke-width="1.6"/>
+<text x="1192" y="186" class="t">Auth service · OmsAuth</text>
+<text x="1192" y="206" class="s">users, customers, sign-in</text>
+<text x="1192" y="222" class="s">SMS one-time codes (MFA)</text>
+<text x="1192" y="238" class="s">issues the JWT with tenant claim</text>
+<text x="1192" y="254" class="s">sends CustomerRegistered, SendOtpSms</text>
+<text x="1192" y="270" class="s">DB login oms_auth</text>
+<rect x="1465" y="165" width="275" height="150" rx="9" fill="#fff4e5" stroke="#c2410c" stroke-width="1.6"/>
+<text x="1477" y="186" class="t">KYC service · OmsKyc</text>
+<text x="1477" y="206" class="s">KYC applications and review</text>
+<text x="1477" y="222" class="s">approve or reject, then sends</text>
+<text x="1477" y="238" class="s">   KycStatusChanged</text>
+<text x="1477" y="254" class="s">consumes CustomerRegistered</text>
+<text x="1477" y="270" class="s">DB login oms_kyc</text>
+<rect x="1180" y="325" width="275" height="150" rx="9" fill="#fff4e5" stroke="#c2410c" stroke-width="1.6"/>
+<text x="1192" y="346" class="t">Cash service · OmsCash</text>
+<text x="1192" y="366" class="s">cash accounts, ledger, statements</text>
+<text x="1192" y="382" class="s">deposit and withdrawal requests</text>
+<text x="1192" y="398" class="s">order saga participant: Reserve,</text>
+<text x="1192" y="414" class="s">   Capture, Release, Credit cash</text>
+<text x="1192" y="430" class="s">DB login oms_cash</text>
+<rect x="1465" y="325" width="275" height="150" rx="9" fill="#fff4e5" stroke="#c2410c" stroke-width="1.6"/>
+<text x="1477" y="346" class="t">Fund Orders service · OmsOrders</text>
+<text x="1477" y="366" class="s">funds, holdings, fund orders</text>
+<text x="1477" y="382" class="s">order saga orchestrator: commands</text>
+<text x="1477" y="398" class="s">   to Cash, replies from Cash</text>
+<text x="1477" y="414" class="s">OrderOutcome event for SMS</text>
+<text x="1477" y="430" class="s">DB login oms_orders</text>
+<rect x="1180" y="487" width="545" height="104" rx="9" fill="#fff4e5" stroke="#c2410c" stroke-width="1.6"/>
+<text x="1192" y="508" class="t">Request pipeline in every service (5)</text>
+<text x="1192" y="528" class="s">tenant from the X-Oms-Tenant header · JWT validation and role policy</text>
+<text x="1192" y="544" class="s">rate limiter: IP, tenant, user (reads and writes) -&gt; 429 + Retry-After</text>
+<text x="1192" y="560" class="s">outbox flush to SQS after the request · OpenTelemetry trace to X-Ray</text>
+<rect x="1180" y="601" width="545" height="52" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="1192" y="622" class="t">VPC endpoints</text>
+<text x="1192" y="642" class="s">SQS · X-Ray · DynamoDB (interface endpoints)</text>
+<rect x="1180" y="690" width="275" height="132" rx="9" fill="#fff4e5" stroke="#c2410c" stroke-width="1.6"/>
+<text x="1192" y="711" class="t">Notify service · outside the VPC</text>
+<text x="1192" y="731" class="s">API + notify-events functions</text>
+<text x="1192" y="747" class="s">consumes SendOtpSms, OrderOutcome</text>
+<text x="1192" y="763" class="s">SMS log with masked numbers</text>
+<text x="1192" y="779" class="s">DynamoDB omsonaws-notify</text>
+<rect x="1465" y="690" width="275" height="132" rx="9" fill="#fff4e5" stroke="#c2410c" stroke-width="1.6"/>
+<text x="1477" y="711" class="t">Chat service · outside the VPC</text>
+<text x="1477" y="731" class="s">chat function (assistant)</text>
+<text x="1477" y="747" class="s">read-only lookups through the API</text>
+<text x="1477" y="763" class="s">with the customer's own token</text>
+<text x="1477" y="779" class="s">DynamoDB omsonaws-chat</text>
+<rect x="1180" y="868" width="275" height="108" rx="9" fill="#f3f4f6" stroke="#6b7280" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="1192" y="889" class="t">External SMS gateway</text>
+<text x="1192" y="909" class="s">ISmsGateway adapter</text>
+<text x="1192" y="925" class="s">provider is a placeholder</text>
+<text x="1192" y="941" class="s">(simulated today)</text>
+<rect x="1465" y="868" width="275" height="108" rx="9" fill="#f3f4f6" stroke="#6b7280" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="1477" y="889" class="t">Amazon Bedrock</text>
+<text x="1477" y="909" class="s">Claude (Converse + tools)</text>
+<text x="1477" y="925" class="s">Guardrail: no investment advice,</text>
+<text x="1477" y="941" class="s">PII masked; simulated until on</text>
+<rect x="1165" y="1000" width="570" height="160" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.6"/>
+<text x="1177" y="1021" class="t">How the functions are built and run</text>
+<text x="1177" y="1041" class="s">one package per service: releases/&lt;id&gt;/lambda/&lt;service&gt;.zip in S3</text>
+<text x="1177" y="1057" class="s">API function behind API Gateway; events function reads SQS</text>
+<text x="1177" y="1073" class="s">   (1024 MB, 60 s timeout, batch 10, partial batch failure)</text>
+<text x="1177" y="1089" class="s">runtime dotnet10 · the release id is set in every function</text>
+<text x="1177" y="1105" class="s">log groups /aws/lambda/omsonaws-&lt;service&gt;, 14 days</text>
+<text x="1177" y="1121" class="s">VPC functions: auth, kyc, cash, orders; notify and chat run</text>
+<text x="1177" y="1137" class="s">   outside the VPC to reach the internet</text>
+<rect x="1790" y="100" width="590" height="1130" rx="14" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="8 5"/>
+<text x="1804" y="122" class="reg">DATA, MESSAGING AND SECRETS</text>
+<rect x="1805" y="135" width="560" height="245" rx="9" fill="#e0ecff" stroke="#1d4ed8" stroke-width="1.6"/>
+<text x="1817" y="156" class="t">Amazon RDS for SQL Server Express (private)</text>
+<text x="1817" y="176" class="s">one instance, one database per service, a login per database</text>
+<text x="1817" y="192" class="s">20 GB · 7-day backups · deletion protection · final snapshot</text>
+<text x="1817" y="208" class="s">pre-deploy snapshots (newest 3) · no public access · single AZ</text>
+<rect x="1820" y="232" width="120" height="136" rx="9" fill="#e0ecff" stroke="#1d4ed8" stroke-width="1.6"/>
+<text x="1832" y="253" class="t">OmsAuth</text>
+<text x="1832" y="273" class="s">users</text>
+<text x="1832" y="289" class="s">customers</text>
+<text x="1832" y="305" class="s">MFA codes</text>
+<text x="1832" y="321" class="s">outbox, inbox</text>
+<rect x="1955" y="232" width="120" height="136" rx="9" fill="#e0ecff" stroke="#1d4ed8" stroke-width="1.6"/>
+<text x="1967" y="253" class="t">OmsKyc</text>
+<text x="1967" y="273" class="s">applications</text>
+<text x="1967" y="289" class="s">review notes</text>
+<text x="1967" y="305" class="s">outbox, inbox</text>
+<rect x="2090" y="232" width="120" height="136" rx="9" fill="#e0ecff" stroke="#1d4ed8" stroke-width="1.6"/>
+<text x="2102" y="253" class="t">OmsCash</text>
+<text x="2102" y="273" class="s">accounts, ledger</text>
+<text x="2102" y="289" class="s">reservations</text>
+<text x="2102" y="305" class="s">cash requests</text>
+<text x="2102" y="321" class="s">outbox, inbox</text>
+<rect x="2225" y="232" width="120" height="136" rx="9" fill="#e0ecff" stroke="#1d4ed8" stroke-width="1.6"/>
+<text x="2237" y="253" class="t">OmsOrders</text>
+<text x="2237" y="273" class="s">funds, holdings</text>
+<text x="2237" y="289" class="s">fund orders</text>
+<text x="2237" y="305" class="s">saga log, steps</text>
+<text x="2237" y="321" class="s">outbox, inbox</text>
+<rect x="1805" y="395" width="560" height="232" rx="9" fill="#fce7f3" stroke="#be185d" stroke-width="1.6"/>
+<text x="1817" y="416" class="t">Amazon SQS · integration events (encrypted)</text>
+<text x="1817" y="436" class="s">5 queues, one per consuming service, each with a dead-letter queue:</text>
+<text x="1817" y="452" class="s">auth-events · kyc-events · cash-events · orders-events · notify-events</text>
+<text x="1817" y="468" class="s">outbox in each database -&gt; queue -&gt; events function -&gt; inbox</text>
+<text x="1817" y="484" class="s">batch of 10, partial batch failure, visibility timeout 360 s</text>
+<text x="1817" y="500" class="s">5 receives, then the dead-letter queue (kept 14 days, alarmed)</text>
+<text x="1817" y="516" class="s">events: CustomerRegistered, KycStatusChanged, SendOtpSms,</text>
+<text x="1817" y="532" class="s">   OrderOutcome, CustomerPhoneVerified, 4 Cash commands and</text>
+<text x="1817" y="548" class="s">   7 Cash replies (order saga Orders &lt;-&gt; Cash)</text>
+<rect x="1805" y="642" width="560" height="112" rx="9" fill="#e0ecff" stroke="#1d4ed8" stroke-width="1.6"/>
+<text x="1817" y="663" class="t">Amazon DynamoDB · 3 on-demand tables (encrypted)</text>
+<text x="1817" y="683" class="s">ratelimit: one counter per IP, tenant, user per minute (TTL 2 min)</text>
+<text x="1817" y="699" class="s">notify: contacts, SMS log (masked), inbox (TTL)</text>
+<text x="1817" y="715" class="s">chat: conversations (PII masked), chat limit, handoff requests</text>
+<rect x="1805" y="769" width="560" height="112" rx="9" fill="#fdecec" stroke="#b91c1c" stroke-width="1.6"/>
+<text x="1817" y="790" class="t">AWS Secrets Manager · 9 secrets</text>
+<text x="1817" y="810" class="s">database master login · 4 service-login passwords</text>
+<text x="1817" y="826" class="s">JWT signing key · back-office admin per tenant (2)</text>
+<text x="1817" y="842" class="s">SMS gateway credentials (placeholder)</text>
+<rect x="1805" y="896" width="560" height="96" rx="9" fill="#fdecec" stroke="#b91c1c" stroke-width="1.6"/>
+<text x="1817" y="917" class="t">IAM (least privilege)</text>
+<text x="1817" y="937" class="s">separate roles for Lambdas, notify, chat, Scheduler, ECS tasks, bastion</text>
+<text x="1817" y="953" class="s">GitHub OIDC role trusted for main only; no stored AWS keys</text>
+<rect x="1805" y="1007" width="560" height="160" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="1817" y="1028" class="t">Network</text>
+<text x="1817" y="1048" class="s">default VPC, 5 security groups</text>
+<text x="1817" y="1064" class="s">RDS reachable only from the functions, tasks and bastion</text>
+<text x="1817" y="1080" class="s">interface endpoints: SQS, X-Ray, DynamoDB</text>
+<text x="1817" y="1096" class="s">no NAT gateway; notify and chat are outside the VPC</text>
+<text x="1817" y="1112" class="s">bastion: EC2 + SSM Session Manager (optional switch)</text>
+<rect x="290" y="700" width="820" height="530" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.6"/>
+<text x="302" y="721" class="t">Request path, step by step (numbers on the arrows)</text>
+<circle cx="314" cy="742" r="11" fill="#1e3a8a"/><text x="314" y="746" class="num" text-anchor="middle">1</text>
+<text x="336" y="746" class="s">The browser opens a portal URL over HTTPS; AWS WAF inspects every request at the CloudFront edge.</text>
+<circle cx="314" cy="769" r="11" fill="#1e3a8a"/><text x="314" y="773" class="num" text-anchor="middle">2</text>
+<text x="336" y="773" class="s">A CloudFront Function maps the path; static files (Angular bundles, config.json) come from the</text>
+<text x="336" y="789" class="s">private S3 bucket and are cached.</text>
+<circle cx="314" cy="812" r="11" fill="#1e3a8a"/><text x="314" y="816" class="num" text-anchor="middle">3</text>
+<text x="336" y="816" class="s">Calls to /api/* go to API Gateway with X-Oms-Tenant set by CloudFront. They are never cached.</text>
+<circle cx="314" cy="839" r="11" fill="#1e3a8a"/><text x="314" y="843" class="num" text-anchor="middle">4</text>
+<text x="336" y="843" class="s">API Gateway (50 requests/s) routes by path to the service function: auth, kyc, cash, orders,</text>
+<text x="336" y="859" class="s">notify or chat.</text>
+<circle cx="314" cy="882" r="11" fill="#1e3a8a"/><text x="314" y="886" class="num" text-anchor="middle">5</text>
+<text x="336" y="886" class="s">The service resolves the tenant, checks the JWT and role, and counts the request in the rate</text>
+<text x="336" y="902" class="s">limiter (429 when over a limit).</text>
+<circle cx="314" cy="925" r="11" fill="#1e3a8a"/><text x="314" y="929" class="num" text-anchor="middle">6</text>
+<text x="336" y="929" class="s">It reads and writes only its own SQL Server database, with its own login (EF Core; schema from the</text>
+<text x="336" y="945" class="s">DACPAC).</text>
+<circle cx="314" cy="968" r="11" fill="#1e3a8a"/><text x="314" y="972" class="num" text-anchor="middle">7</text>
+<text x="336" y="972" class="s">Changes other services need go to the outbox in the same transaction, then to the target SQS queue</text>
+<text x="336" y="988" class="s">after the request.</text>
+<circle cx="314" cy="1011" r="11" fill="#1e3a8a"/><text x="314" y="1015" class="num" text-anchor="middle">8</text>
+<text x="336" y="1015" class="s">The target events function reads the queue, skips duplicates (inbox), updates its database and</text>
+<text x="336" y="1031" class="s">replies on the sender's queue.</text>
+<circle cx="314" cy="1054" r="11" fill="#1e3a8a"/><text x="314" y="1058" class="num" text-anchor="middle">9</text>
+<text x="336" y="1058" class="s">Rate-limit counters live in DynamoDB, reached through the VPC endpoint; all functions and tenants</text>
+<text x="336" y="1074" class="s">share them.</text>
+<circle cx="314" cy="1097" r="11" fill="#1e3a8a"/><text x="314" y="1101" class="num" text-anchor="middle">10</text>
+<text x="336" y="1101" class="s">Notify sends SMS through the gateway adapter; Chat calls Bedrock and reads data only through the</text>
+<text x="336" y="1117" class="s">same API.</text>
+<text x="306" y="1150" class="t">Order saga (cash balance check and debit)</text>
+<text x="306" y="1170" class="s">Place buy order -&gt; Orders saves the order and ReserveCash in one transaction -&gt; SQS cash-events -&gt; Cash checks</text>
+<text x="306" y="1186" class="s">balance minus holds and holds the amount -&gt; CashReserved on orders-events -&gt; order Pending. When the APX job</text>
+<text x="306" y="1202" class="s">executes it: CaptureCash -&gt; Cash debits the ledger -&gt; CashCaptured -&gt; saga Completed -&gt; OrderOutcome -&gt; SMS.</text>
+<polyline points="235,193 270,193 270,420 304,420" fill="none" stroke="#374151" stroke-width="1.9" marker-end="url(#ar)"/>
+<circle cx="270" cy="300" r="11" fill="#1e3a8a"/><text x="270" y="304" class="num" text-anchor="middle">1</text>
+<polyline points="235,323 270,323" fill="none" stroke="#374151" stroke-width="1.9" marker-end="url(#ar)"/>
+<polyline points="235,453 270,453 270,420" fill="none" stroke="#374151" stroke-width="1.9" marker-end="url(#ar)"/>
+<polyline points="500,277 500,291" fill="none" stroke="#374151" stroke-width="1.9" stroke-dasharray="6 4" marker-end="url(#ar)"/>
+<polyline points="695,340 730,340 730,205 764,205" fill="none" stroke="#374151" stroke-width="1.9" marker-end="url(#ar)"/>
+<circle cx="730" cy="270" r="11" fill="#1e3a8a"/><text x="730" y="274" class="num" text-anchor="middle">2</text>
+<polyline points="695,470 764,410" fill="none" stroke="#374151" stroke-width="1.9" marker-end="url(#ar)"/>
+<circle cx="729" cy="440" r="11" fill="#1e3a8a"/><text x="729" y="444" class="num" text-anchor="middle">3</text>
+<polyline points="1095,400 1130,400 1130,240 1179,240" fill="none" stroke="#374151" stroke-width="1.9" marker-end="url(#ar)"/>
+<circle cx="1130" cy="330" r="11" fill="#1e3a8a"/><text x="1130" y="334" class="num" text-anchor="middle">4</text>
+<polyline points="1130,400 1130,755 1179,755" fill="none" stroke="#374151" stroke-width="1.9" marker-end="url(#ar)"/>
+<polyline points="1130,400 1130,560 1179,560" fill="none" stroke="#374151" stroke-width="1.9" marker-end="url(#ar)"/>
+<polyline points="1130,400 1179,400" fill="none" stroke="#374151" stroke-width="1.9" marker-end="url(#ar)"/>
+<polyline points="1460,590 1460,600" fill="none" stroke="#374151" stroke-width="1.9" stroke-dasharray="6 4" marker-end="url(#ar)"/>
+<polyline points="1735,280 1804,280" fill="none" stroke="#374151" stroke-width="1.9" marker-end="url(#ar)"/>
+<circle cx="1770" cy="262" r="11" fill="#1e3a8a"/><text x="1770" y="266" class="num" text-anchor="middle">6</text>
+<polyline points="1735,520 1804,520" fill="none" stroke="#374151" stroke-width="1.9" marker-end="url(#ar)"/>
+<circle cx="1770" cy="504" r="11" fill="#1e3a8a"/><text x="1770" y="508" class="num" text-anchor="middle">7</text>
+<polyline points="1804,560 1735,560" fill="none" stroke="#374151" stroke-width="1.9" stroke-dasharray="6 4" marker-end="url(#ar)"/>
+<circle cx="1770" cy="580" r="11" fill="#1e3a8a"/><text x="1770" y="584" class="num" text-anchor="middle">8</text>
+<polyline points="1735,625 1804,690" fill="none" stroke="#374151" stroke-width="1.9" marker-end="url(#ar)"/>
+<circle cx="1770" cy="660" r="11" fill="#1e3a8a"/><text x="1770" y="664" class="num" text-anchor="middle">9</text>
+<polyline points="1318,822 1318,867" fill="none" stroke="#374151" stroke-width="1.9" marker-end="url(#ar)"/>
+<circle cx="1330" cy="845" r="11" fill="#1e3a8a"/><text x="1330" y="849" class="num" text-anchor="middle">10</text>
+<polyline points="1602,822 1602,867" fill="none" stroke="#374151" stroke-width="1.9" marker-end="url(#ar)"/>
+<polyline points="1740,730 1778,730 1778,715 1804,715" fill="none" stroke="#374151" stroke-width="1.9" stroke-dasharray="6 4" marker-end="url(#ar)"/>
+<polyline points="1740,790 1804,810" fill="none" stroke="#374151" stroke-width="1.9" stroke-dasharray="6 4" marker-end="url(#ar)"/>
+<polyline points="235,1116 262,1116 262,1246 1772,1246 1772,340 1804,340" fill="none" stroke="#374151" stroke-width="1.9" stroke-dasharray="6 4" marker-end="url(#ar)"/>
+<rect x="20" y="1260" width="2360" height="300" rx="14" fill="none" stroke="#15803d" stroke-width="1.5" stroke-dasharray="8 5"/>
+<text x="34" y="1282" class="reg">BACKGROUND PROCESSING · scheduled jobs, sweeps and the deployment task</text>
+<rect x="40" y="1295" width="420" height="190" rx="9" fill="#e8f5e9" stroke="#15803d" stroke-width="1.6"/>
+<text x="52" y="1316" class="t">Amazon EventBridge Scheduler · 7 schedules</text>
+<text x="52" y="1336" class="s">anb-cash-deposit: every 30 minutes</text>
+<text x="52" y="1352" class="s">anb-withdrawals: every 30 minutes</text>
+<text x="52" y="1368" class="s">apx-sync: every hour</text>
+<text x="52" y="1384" class="s">outbox + saga-timeout sweep x4: every 5 minutes</text>
+<text x="52" y="1400" class="s">   (auth, kyc, cash, orders events functions)</text>
+<text x="52" y="1416" class="s">job schedules can be paused (JobsScheduleState)</text>
+<rect x="495" y="1290" width="910" height="235" rx="14" fill="none" stroke="#15803d" stroke-width="1.5"/>
+<text x="509" y="1312" class="reg">ECS FARGATE CLUSTER · tasks start, run and stop; nothing runs between runs</text>
+<rect x="510" y="1322" width="285" height="160" rx="9" fill="#fff4e5" stroke="#c2410c" stroke-width="1.6"/>
+<text x="522" y="1343" class="t">ANB cash deposit job</text>
+<text x="522" y="1363" class="s">matches pending deposit notices with</text>
+<text x="522" y="1379" class="s">the ANB statement (simulated bank)</text>
+<text x="522" y="1395" class="s">posts the deposit to the cash ledger</text>
+<text x="522" y="1411" class="s">unmatched transfer: rejected</text>
+<text x="522" y="1427" class="s">database: OmsCash</text>
+<rect x="805" y="1322" width="285" height="160" rx="9" fill="#fff4e5" stroke="#c2410c" stroke-width="1.6"/>
+<text x="817" y="1343" class="t">ANB withdrawals job</text>
+<text x="817" y="1363" class="s">"sends" each pending withdrawal to ANB</text>
+<text x="817" y="1379" class="s">(simulated), then debits the cash</text>
+<text x="817" y="1395" class="s">that was held for it</text>
+<text x="817" y="1411" class="s">database: OmsCash</text>
+<rect x="1100" y="1322" width="295" height="160" rx="9" fill="#fff4e5" stroke="#c2410c" stroke-width="1.6"/>
+<text x="1112" y="1343" class="t">APX sync job (per tenant)</text>
+<text x="1112" y="1363" class="s">moves fund NAVs (simulated feed)</text>
+<text x="1112" y="1379" class="s">executes Pending orders at the NAV</text>
+<text x="1112" y="1395" class="s">starts the saga: CaptureCash / CreditCash</text>
+<text x="1112" y="1411" class="s">   through SQS; confirmation SMS</text>
+<text x="1112" y="1427" class="s">database: OmsOrders</text>
+<text x="510" y="1508" class="s">Fargate 0.25 vCPU / 0.5 GB per run · image omsonaws/jobs:&lt;release&gt; · logs /omsonaws/ecs · a non-zero exit code marks the run failed</text>
+<rect x="1420" y="1295" width="430" height="190" rx="9" fill="#fff4e5" stroke="#c2410c" stroke-width="1.6"/>
+<text x="1432" y="1316" class="t">db-deploy task (started by the pipeline)</text>
+<text x="1432" y="1336" class="s">Fargate 2 vCPU / 4 GB, image omsonaws/db-deploy:&lt;release&gt;</text>
+<text x="1432" y="1352" class="s">creates the 4 databases one at a time</text>
+<text x="1432" y="1368" class="s">publishes 4 DACPACs in parallel, deadlock retry</text>
+<text x="1432" y="1384" class="s">data-loss changes refused; logins, EF check</text>
+<text x="1432" y="1400" class="s">seeds admins and funds per tenant</text>
+<text x="1432" y="1416" class="s">not scheduled: runs on every release</text>
+<rect x="1865" y="1295" width="500" height="190" rx="9" fill="#fff4e5" stroke="#c2410c" stroke-width="1.6"/>
+<text x="1877" y="1316" class="t">Background work inside the events functions</text>
+<text x="1877" y="1336" class="s">always on, event driven: read SQS, update the database</text>
+<text x="1877" y="1352" class="s">outbox sweep re-sends unsent messages (up to 50 tries)</text>
+<text x="1877" y="1368" class="s">order saga timeout check (Orders): if Cash is silent for</text>
+<text x="1877" y="1384" class="s">   2 minutes the command is sent again, 3 times, then the</text>
+<text x="1877" y="1400" class="s">   order is Rejected or the saga NeedsAttention</text>
+<text x="1877" y="1416" class="s">notify-events sends the SMS from the queue</text>
+<polyline points="460,1390 494,1390" fill="none" stroke="#374151" stroke-width="1.9" stroke-dasharray="6 4" marker-end="url(#ar)"/>
+<polyline points="250,1485 250,1547 2115,1547 2115,1486" fill="none" stroke="#374151" stroke-width="1.9" stroke-dasharray="6 4" marker-end="url(#ar)"/>
+<text x="916" y="1551" class="lbl">every 5 minutes: outbox sweep and saga timeout check</text>
+<rect x="20" y="1585" width="1130" height="295" rx="14" fill="none" stroke="#a16207" stroke-width="1.5" stroke-dasharray="8 5"/>
+<text x="34" y="1607" class="reg">OBSERVABILITY AND ALERTING</text>
+<rect x="40" y="1620" width="350" height="130" rx="9" fill="#fef9c3" stroke="#a16207" stroke-width="1.6"/>
+<text x="52" y="1641" class="t">Amazon CloudWatch Logs</text>
+<text x="52" y="1661" class="s">12 log groups: each Lambda function and</text>
+<text x="52" y="1677" class="s">   /omsonaws/ecs (jobs, db-deploy)</text>
+<text x="52" y="1693" class="s">retention 14 days</text>
+<text x="52" y="1709" class="s">structured warnings: Oms.RateLimit, Oms.Outbox</text>
+<rect x="410" y="1620" width="350" height="130" rx="9" fill="#fef9c3" stroke="#a16207" stroke-width="1.6"/>
+<text x="422" y="1641" class="t">AWS X-Ray · OpenTelemetry</text>
+<text x="422" y="1661" class="s">sampling 100%, one trace group per tenant</text>
+<text x="422" y="1677" class="s">a trace follows request -&gt; outbox -&gt; SQS -&gt; events</text>
+<text x="422" y="1693" class="s">tags: oms.tenant, oms.role, oms.order</text>
+<text x="422" y="1709" class="s">writes, failures and events are traced</text>
+<rect x="780" y="1620" width="350" height="130" rx="9" fill="#fef9c3" stroke="#a16207" stroke-width="1.6"/>
+<text x="792" y="1641" class="t">CloudWatch alarms (20) -&gt; SNS</text>
+<text x="792" y="1661" class="s">11 Lambda error alarms · 5 queue-depth (DLQ)</text>
+<text x="792" y="1677" class="s">API Gateway 5xx · RDS memory, CPU, storage</text>
+<text x="792" y="1693" class="s">SNS topic omsonaws-alerts -&gt; email</text>
+<text x="792" y="1709" class="s">(subscribed when ALARM_EMAIL is set)</text>
+<rect x="40" y="1770" width="1090" height="92" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="52" y="1791" class="t">Health and release checks</text>
+<text x="52" y="1811" class="s">/api/{service}/health on every portal URL returns the live release id and the caller address (rate-limit check)</text>
+<text x="52" y="1827" class="s">portal config.json carries the release id; the smoke test compares all of them after each deploy</text>
+<rect x="1170" y="1585" width="1210" height="295" rx="14" fill="none" stroke="#374151" stroke-width="1.5" stroke-dasharray="8 5"/>
+<text x="1184" y="1607" class="reg">DELIVERY PIPELINE · GitHub Actions to CloudFormation (OIDC, no stored keys)</text>
+<rect x="1190" y="1620" width="170" height="130" rx="9" fill="#f3f4f6" stroke="#374151" stroke-width="1.6"/>
+<text x="1202" y="1641" class="t">GitHub</text>
+<text x="1202" y="1661" class="s">private repository</text>
+<text x="1202" y="1677" class="s">push to main, or run</text>
+<text x="1202" y="1693" class="s">with a release id</text>
+<rect x="1385" y="1620" width="190" height="130" rx="9" fill="#f3f4f6" stroke="#374151" stroke-width="1.6"/>
+<text x="1397" y="1641" class="t">Actions · build</text>
+<text x="1397" y="1661" class="s">6 Lambda zips (.NET 10)</text>
+<text x="1397" y="1677" class="s">3 Angular builds</text>
+<text x="1397" y="1693" class="s">2 images, 4 DACPACs</text>
+<text x="1397" y="1709" class="s">manifest.json last</text>
+<rect x="1600" y="1620" width="165" height="130" rx="9" fill="#fdecec" stroke="#b91c1c" stroke-width="1.6"/>
+<text x="1612" y="1641" class="t">IAM OIDC role</text>
+<text x="1612" y="1661" class="s">short-lived credentials</text>
+<text x="1612" y="1677" class="s">trusted for main only</text>
+<text x="1612" y="1693" class="s">least-privilege policy</text>
+<rect x="1790" y="1620" width="200" height="130" rx="9" fill="#ecfdf5" stroke="#047857" stroke-width="1.6"/>
+<text x="1802" y="1641" class="t">S3 artifacts + ECR</text>
+<text x="1802" y="1661" class="s">releases/&lt;id&gt;/ lambda, web,</text>
+<text x="1802" y="1677" class="s">   db, cfn (kept 180 days)</text>
+<text x="1802" y="1693" class="s">ECR jobs and db-deploy</text>
+<text x="1802" y="1709" class="s">   images (last 30)</text>
+<rect x="2015" y="1620" width="190" height="130" rx="9" fill="#f3f4f6" stroke="#374151" stroke-width="1.6"/>
+<text x="2027" y="1641" class="t">Actions · deploy</text>
+<text x="2027" y="1661" class="s">snapshot RDS, db-deploy,</text>
+<text x="2027" y="1677" class="s">CloudFormation, portals,</text>
+<text x="2027" y="1693" class="s">smoke test each tenant</text>
+<text x="2027" y="1709" class="s">auto rollback on failure</text>
+<rect x="2230" y="1620" width="135" height="130" rx="9" fill="#f3f4f6" stroke="#374151" stroke-width="1.6"/>
+<text x="2242" y="1641" class="t">CloudFormation</text>
+<text x="2242" y="1661" class="s">stack omsonaws</text>
+<text x="2242" y="1677" class="s">template from</text>
+<text x="2242" y="1693" class="s">infra/gen_stack.py</text>
+<polyline points="1360,1685 1384,1685" fill="none" stroke="#374151" stroke-width="1.9" marker-end="url(#ar)"/>
+<polyline points="1575,1685 1599,1685" fill="none" stroke="#374151" stroke-width="1.9" marker-end="url(#ar)"/>
+<polyline points="1765,1685 1789,1685" fill="none" stroke="#374151" stroke-width="1.9" marker-end="url(#ar)"/>
+<polyline points="1990,1685 2014,1685" fill="none" stroke="#374151" stroke-width="1.9" marker-end="url(#ar)"/>
+<polyline points="2205,1685 2229,1685" fill="none" stroke="#374151" stroke-width="1.9" marker-end="url(#ar)"/>
+<rect x="1190" y="1770" width="1175" height="92" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="1202" y="1791" class="t">Release rules</text>
+<text x="1202" y="1811" class="s">release id = first 12 characters of the commit SHA · artifacts are immutable, so a rollback redeploys stored files</text>
+<text x="1202" y="1827" class="s">database first (snapshot, db-deploy), then the 11 Lambdas and 3 jobs, then the portals, then the smoke test</text>
+<text x="1202" y="1843" class="s">the live release is stamped in the portals and in /health</text>
+<text x="2380" y="1894" class="s" text-anchor="end">Generated 2026-11-29 17:51 UTC+0530 · see README and docs/ for the details behind each box</text>
+</svg>

@@ -1,6 +1,7 @@
 # Rebuilds the documents in docs/ from their sources in docs/src (run after every change that affects them):
 #   docs/deployment-architecture.png     <- docs/src/deployment-architecture.svg
 #   docs/deployment-sequence.png         <- docs/src/deployment-sequence.svg
+#   docs/aws-architecture-blocks.png     <- docs/src/aws-architecture-blocks.svg (python docs/src/gen_blocks.py)
 #   docs/OMS-on-AWS-Summary.pdf          <- docs/src/summary.html   (embeds the diagram PNG)
 #   docs/OMS-Use-Cases-and-Components.pdf <- docs/src/use-cases.html
 #   docs/AWS-Services-Used-and-Reasons.pdf <- docs/src/aws-services.html
@@ -16,7 +17,7 @@ function To-Url([string]$path) { 'file:///' + ((Resolve-Path $path).Path -replac
 function Invoke-Browser([string[]]$arguments) {
     Start-Process -FilePath $browser -ArgumentList $arguments -Wait -WindowStyle Hidden
 }
-foreach ($pair in @(@('deployment-architecture.svg', 'deployment-architecture.png'), @('deployment-sequence.svg', 'deployment-sequence.png'))) {
+foreach ($pair in @(@('deployment-architecture.svg', 'deployment-architecture.png'), @('deployment-sequence.svg', 'deployment-sequence.png'), @('aws-architecture-blocks.svg', 'aws-architecture-blocks.png'))) {
     $svg = Join-Path $src $pair[0]
     $size = [regex]::Match((Get-Content $svg -Raw), 'viewBox="0 0 (\d+) (\d+)"')
     $w = $size.Groups[1].Value; $h = $size.Groups[2].Value
