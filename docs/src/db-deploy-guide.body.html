@@ -1,0 +1,61 @@
+<div class="cover">
+  <h1>Database deployment guide</h1>
+  <div class="sub">How a schema change is written, tested and shipped to the four SQL Server databases, and what to do when it fails</div>
+  <div class="meta">
+    <div>Databases<b>OmsAuth, OmsKyc, OmsCash, OmsOrders</b></div>
+    <div>Tool<b>db/Oms.DbDeploy (DacFx)</b></div>
+    <div>Runs as<b>ECS Fargate task</b></div>
+    <div>Live release<b>c1ba51e4916f</b></div>
+  </div>
+</div>
+
+<h2>1. The pieces</h2>
+<table>
+  <tr><th style="width:26%">Piece</th><th>What it is</th></tr>
+  <tr><td><b>SQL projects</b></td><td><code>db/sql/OmsAuth</code>, <code>OmsKyc</code>, <code>OmsCash</code>, <code>OmsOrders</code> (<code>Microsoft.Build.Sql</code>). One <code>.sql</code> file per table under <code>dbo/Tables</code>. They own the schema; EF Core only reads and writes it, and there are no stored procedures.</td></tr>
+  <tr><td><b>DACPAC</b></td><td>The build output of each project: a description of the desired schema, stored with the release.</td></tr>
+  <tr><td><b>db-deploy</b></td><td><code>db/Oms.DbDeploy</code>: creates databases, publishes the DACPACs, ensures the service logins, verifies the EF model, seeds reference data. Re-running it changes nothing when the schema already matches.</td></tr>
+  <tr><td><b>Service logins</b></td><td><code>oms_auth</code>, <code>oms_kyc</code>, <code>oms_cash</code>, <code>oms_orders</code>: read and write on their own database only. Passwords live in Secrets Manager and are set by db-deploy, not by the schema project.</td></tr>
+  <tr><td><b>Reference data</b></td><td>Per tenant (ALC, ARC): the back-office admin login and the fund list. No customer data is ever seeded.</td></tr>
+</table>
+
+<h2>2. Life of a schema change</h2>
+<figure>@@SVG1@@<figcaption>Figure 1. From editing a table to a verified release. Pushing to deploy always needs approval first.</figcaption></figure>
+<ol>
+  <li><b>Edit</b> the table file (a new table is a new file, a new column is a line) and the matching entity and <code>DbContext</code> mapping in <code>api/Oms.Core/&lt;Service&gt;</code>.</li>
+  <li><b>Run locally:</b> <code>dotnet run --project db/Oms.DbDeploy</code>. It prints the exact script it will apply, applies it and checks the EF model. <code>-- verify</code> runs only the check.</li>
+  <li><b>Write it expand/contract:</b> add first (nullable or with a default), remove in a later release, so the previous app release keeps working after a rollback.</li>
+  <li><b>Push to main.</b> A change under <code>db/**</code> starts the pipeline, which builds the DACPACs and runs db-deploy in AWS.</li>
+</ol>
+
+<h2 class="pb">3. What happens to each database</h2>
+<figure>@@SVG2@@<figcaption>Figure 2. The decisions db-deploy makes for each database. The four databases are created one after the other, then compared and published in parallel.</figcaption></figure>
+<ul>
+  <li>A change that could lose data is <b>refused</b>; nothing is applied. Objects that are not in the project (for example the old <code>__EFMigrationsHistory</code> tables) are left alone.</li>
+  <li>A column added by hand to a table in the project is dropped again on the next publish (drift protection), provided it holds no data.</li>
+  <li>Logins, users and permissions are excluded from the schema project; db-deploy manages them.</li>
+  <li>The DacFx library leaves a thread running, so the task exits explicitly once its output is flushed; otherwise the container would idle for about 25 minutes.</li>
+</ul>
+
+<h2>4. How it runs in AWS</h2>
+<figure>@@SVG3@@<figcaption>Figure 3. The db-deploy task, what it reads and where its result goes.</figcaption></figure>
+<table>
+  <tr><th style="width:26%">Step in the pipeline</th><th>Detail</th></tr>
+  <tr><td>Snapshot</td><td>Manual RDS snapshot <code>omsonaws-predeploy-&lt;release&gt;</code> first (newest 3 kept).</td></tr>
+  <tr><td>Stage</td><td>The stack is updated with only the new database package; the apps stay on the current release.</td></tr>
+  <tr><td>Run</td><td><code>release.sh run-task db-deploy</code> starts the task, waits, prints its log and fails the pipeline on a non-zero exit code.</td></tr>
+  <tr><td>Re-run on its own</td><td><i>Actions, Run batch job</i> with <code>job = db-deploy</code>. It is safe to repeat.</td></tr>
+  <tr><td>Fresh environment</td><td>On an empty server the same task creates the databases, applies the full schema and seeds the reference data, so a rebuild needs no extra database step.</td></tr>
+</table>
+
+<h2>5. Troubleshooting</h2>
+<table>
+  <tr><th style="width:30%">Symptom in the db-deploy log</th><th style="width:34%">Likely cause</th><th>What to do</th></tr>
+  <tr><td>Transaction was deadlocked, chosen as victim</td><td>Several databases created or published at once on a new server.</td><td>The task now creates databases one at a time and retries a deadlock up to three more times. If it still fails, re-run db-deploy.</td></tr>
+  <tr><td>Execution Timeout Expired</td><td>Small instance busy, or a long statement.</td><td>Creation has a 10 minute timeout and publishing 600 s. Re-run; check RDS CPU and free memory.</td></tr>
+  <tr><td>Data loss refused / possible data loss</td><td>The change drops or narrows something that holds rows.</td><td>Split it: add the new column, copy, switch the code, drop the old one in a later release.</td></tr>
+  <tr><td>EF model and schema differ</td><td>Entity changed without the SQL file (or the reverse), or a NOT NULL column without a default is unknown to the model.</td><td>Update both together; run <code>-- verify</code> locally.</td></tr>
+  <tr><td>Login failed for a service account</td><td>Password in Secrets Manager out of step with the login.</td><td>Re-run db-deploy; it resets each login password from the secret.</td></tr>
+  <tr><td>Task exit code 139 on the batch jobs</td><td>The databases do not exist yet (jobs started before the first successful db-deploy).</td><td>Expected during a first build; clears after db-deploy succeeds.</td></tr>
+</table>
+<p class="small">Where to look: the log stream <code>db-deploy/db-deploy/&lt;task id&gt;</code> in CloudWatch group <code>/omsonaws/ecs</code>, the pipeline run on GitHub, and <code>db/Oms.DbDeploy/Program.cs</code>. Undoing a release is covered in <code>OMS-Database-Deployment-and-Rollback.pdf</code> and <code>OMS-Application-Rollback.pdf</code>.</p>

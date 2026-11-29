@@ -27,7 +27,7 @@ foreach ($pair in @(@('deployment-architecture.svg', 'deployment-architecture.pn
 }
 
 # 2. PDFs (the summary embeds the PNG built above).
-foreach ($pair in @(@('summary.html', 'OMS-on-AWS-Summary.pdf'), @('use-cases.html', 'OMS-Use-Cases-and-Components.pdf'), @('aws-services.html', 'AWS-Services-Used-and-Reasons.pdf'), @('database-deployment.html', 'OMS-Database-Deployment-and-Rollback.pdf'), @('app-rollback.html', 'OMS-Application-Rollback.pdf'))) {
+foreach ($pair in @(@('summary.html', 'OMS-on-AWS-Summary.pdf'), @('use-cases.html', 'OMS-Use-Cases-and-Components.pdf'), @('aws-services.html', 'AWS-Services-Used-and-Reasons.pdf'), @('database-deployment.html', 'OMS-Database-Deployment-and-Rollback.pdf'), @('app-rollback.html', 'OMS-Application-Rollback.pdf'), @('db-deploy-guide.html', 'OMS-Database-Deployment-Guide.pdf'))) {
     Invoke-Browser @('--headless=new', '--disable-gpu', '--no-pdf-header-footer', '--allow-file-access-from-files',
         "`"--print-to-pdf=$(Join-Path $docs $pair[1])`"", (To-Url (Join-Path $src $pair[0])))
 }

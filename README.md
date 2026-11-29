@@ -272,6 +272,8 @@ Full explanation with flow charts: [`docs/OMS-Database-Deployment-and-Rollback.p
 
 Application rollback (automatic and manual, with flow charts): [`docs/OMS-Application-Rollback.pdf`](docs/OMS-Application-Rollback.pdf) (source `docs/src/app-rollback.body.html`, charts from `docs/src/gen_appdoc.py`).
 
+Database deployment guide (writing, testing and shipping a schema change, what db-deploy does, troubleshooting): [`docs/OMS-Database-Deployment-Guide.pdf`](docs/OMS-Database-Deployment-Guide.pdf) (source `docs/src/db-deploy-guide.body.html`, charts from `docs/src/gen_dbguide.py`).
+
 - **Code and portals**: *Actions → Deploy to AWS → Run workflow* with `release` set to an earlier release id. This skips the build and the DB step. Releases are kept for 180 days; images for the last 30 releases.
 - **Releases from before the database split** (single `AlphaOms` database, no tenants) can no longer be rolled back to: the old `AlphaOms` and `OmsDb` databases and the stack's legacy settings were removed on 2026-11-28 (the snapshot `omsonaws-cleanup-202611281303` was taken first). Rolling back to any release since the split still works.
 - **Database**: schema changes are forward-only. Write them expand/contract (add first, remove in a later release), so the previous code still works after an app rollback. To truly undo a change, restore the `omsonaws-predeploy-*` snapshot to a new instance and point the stack at it.

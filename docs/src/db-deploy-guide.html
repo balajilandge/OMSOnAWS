@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Database deployment guide</title>
+<style>
+  @page { size: A4; margin: 14mm 13mm 15mm 13mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1d2433; font-size: 9.8pt; line-height: 1.42; margin: 0; background: #fff; }
+  h1 { font-size: 23pt; margin: 0 0 4px; }
+  h2 { font-size: 13.5pt; margin: 18px 0 8px; padding-bottom: 4px; border-bottom: 2px solid #0f766e; break-after: avoid; }
+  h3 { font-size: 10.8pt; margin: 12px 0 6px; break-after: avoid; }
+  p { margin: 0 0 7px; }
+  ul, ol { margin: 0 0 7px; padding-left: 18px; } li { margin-bottom: 2px; }
+  code { font-family: Consolas, monospace; font-size: 8.5pt; background: #f1f3f6; padding: 0 3px; border-radius: 3px; }
+  table { width: 100%; border-collapse: collapse; margin: 5px 0 11px; font-size: 8.8pt; }
+  th, td { border: 1px solid #d9dee7; padding: 4px 6px; text-align: left; vertical-align: top; }
+  th { background: #f1f3f6; font-weight: 600; }
+  tr { break-inside: avoid; }
+  .cover { border-left: 6px solid #0f766e; padding: 6px 0 6px 16px; margin-bottom: 14px; }
+  .sub { color: #5b6475; font-size: 11pt; }
+  .meta { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0 4px; }
+  .meta div { background: #f1f3f6; border-radius: 6px; padding: 6px 9px; font-size: 8.4pt; color: #5b6475; }
+  .meta b { display: block; font-size: 10.2pt; color: #1d2433; }
+  .callout { background: #e6f4f2; border-radius: 6px; padding: 9px 12px; margin: 8px 0 12px; }
+  .layer { break-after: avoid; }
+  .pb { break-before: page; }
+  .layer td { background: #e6f4f2; font-weight: 700; color: #0f766e; }
+  .svc { font-weight: 600; white-space: nowrap; }
+  .small { font-size: 8.4pt; color: #5b6475; }
+  .keep { break-inside: avoid; }
+  .tag { display: inline-block; font-size: 7.8pt; padding: 0 5px; border-radius: 8px; background: #eef2ff; color: #3730a3; margin-right: 2px; white-space: nowrap; }
+  .no { color: #b91c1c; font-weight: 600; } .later { color: #92400e; font-weight: 600; }
+  svg { width: 100%; height: auto; display: block; margin: 6px 0 10px; }
+  figure { margin: 0 0 8px; break-inside: avoid; } figcaption { font-size: 8.4pt; color: #5b6475; }
+</style>
+</head>
+<body>
+<div class="cover">
+  <h1>Database deployment guide</h1>
+  <div class="sub">How a schema change is written, tested and shipped to the four SQL Server databases, and what to do when it fails</div>
+  <div class="meta">
+    <div>Databases<b>OmsAuth, OmsKyc, OmsCash, OmsOrders</b></div>
+    <div>Tool<b>db/Oms.DbDeploy (DacFx)</b></div>
+    <div>Runs as<b>ECS Fargate task</b></div>
+    <div>Live release<b>c1ba51e4916f</b></div>
+  </div>
+</div>
+
+<h2>1. The pieces</h2>
+<table>
+  <tr><th style="width:26%">Piece</th><th>What it is</th></tr>
+  <tr><td><b>SQL projects</b></td><td><code>db/sql/OmsAuth</code>, <code>OmsKyc</code>, <code>OmsCash</code>, <code>OmsOrders</code> (<code>Microsoft.Build.Sql</code>). One <code>.sql</code> file per table under <code>dbo/Tables</code>. They own the schema; EF Core only reads and writes it, and there are no stored procedures.</td></tr>
+  <tr><td><b>DACPAC</b></td><td>The build output of each project: a description of the desired schema, stored with the release.</td></tr>
+  <tr><td><b>db-deploy</b></td><td><code>db/Oms.DbDeploy</code>: creates databases, publishes the DACPACs, ensures the service logins, verifies the EF model, seeds reference data. Re-running it changes nothing when the schema already matches.</td></tr>
+  <tr><td><b>Service logins</b></td><td><code>oms_auth</code>, <code>oms_kyc</code>, <code>oms_cash</code>, <code>oms_orders</code>: read and write on their own database only. Passwords live in Secrets Manager and are set by db-deploy, not by the schema project.</td></tr>
+  <tr><td><b>Reference data</b></td><td>Per tenant (ALC, ARC): the back-office admin login and the fund list. No customer data is ever seeded.</td></tr>
+</table>
+
+<h2>2. Life of a schema change</h2>
+<figure><svg viewBox="0 0 720 538" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#1d2433"><style>.lb{font-size:11px;fill:#475569;font-weight:600}</style><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker></defs><rect x="150" y="10" width="300" height="52" rx="8" fill="#eef2ff" stroke="#4338ca" stroke-width="1.6"/><text x="300.0" y="33.0" text-anchor="middle">1  Edit the table file in db/sql/OmsX/dbo/Tables</text><text x="300.0" y="47.0" text-anchor="middle">and the EF entity / DbContext mapping</text><line x1="300.0" y1="62" x2="300.0" y2="84" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="150" y="84" width="300" height="52" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="107.0" text-anchor="middle">2  Run db-deploy locally against local SQL Server</text><text x="300.0" y="121.0" text-anchor="middle">prints the change script, applies it, verifies the EF model</text><line x1="300.0" y1="136" x2="300.0" y2="158" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="150" y="158" width="300" height="52" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="181.0" text-anchor="middle">3  Fix what it reports (data-loss block,</text><text x="300.0" y="195.0" text-anchor="middle">model mismatch); run again: no changes</text><line x1="300.0" y1="210" x2="300.0" y2="232" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="150" y="232" width="300" height="52" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="255.0" text-anchor="middle">4  Commit and push to main (after approval)</text><text x="300.0" y="269.0" text-anchor="middle">db/** starts the release pipeline</text><line x1="300.0" y1="284" x2="300.0" y2="306" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="150" y="306" width="300" height="52" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="329.0" text-anchor="middle">5  Pipeline: build, snapshot, db-deploy in AWS</text><text x="300.0" y="343.0" text-anchor="middle">(Figures 2 and 3)</text><line x1="300.0" y1="358" x2="300.0" y2="380" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><polygon points="300.0,380 450,420.0 300.0,460 150,420.0" fill="#fef3c7" stroke="#b45309" stroke-width="1.6"/><text x="300.0" y="417.0" text-anchor="middle">db-deploy succeeded and</text><text x="300.0" y="431.0" text-anchor="middle">smoke test passed?</text><line x1="450" y1="420" x2="520" y2="420" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="456" y="414" class="lb">no</text><rect x="520" y="388" width="190" height="64" rx="8" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.6"/><text x="615.0" y="410.0" text-anchor="middle">Apps stay or return to the</text><text x="615.0" y="424.0" text-anchor="middle">old release; read the log,</text><text x="615.0" y="438.0" text-anchor="middle">fix, push again</text><line x1="300.0" y1="460" x2="300.0" y2="482" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="308.0" y="476" class="lb">yes</text><rect x="150" y="482" width="300" height="46" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.6"/><text x="300.0" y="509.0" text-anchor="middle">6  Verify on AWS and stamp the release in the docs</text></svg><figcaption>Figure 1. From editing a table to a verified release. Pushing to deploy always needs approval first.</figcaption></figure>
+<ol>
+  <li><b>Edit</b> the table file (a new table is a new file, a new column is a line) and the matching entity and <code>DbContext</code> mapping in <code>api/Oms.Core/&lt;Service&gt;</code>.</li>
+  <li><b>Run locally:</b> <code>dotnet run --project db/Oms.DbDeploy</code>. It prints the exact script it will apply, applies it and checks the EF model. <code>-- verify</code> runs only the check.</li>
+  <li><b>Write it expand/contract:</b> add first (nullable or with a default), remove in a later release, so the previous app release keeps working after a rollback.</li>
+  <li><b>Push to main.</b> A change under <code>db/**</code> starts the pipeline, which builds the DACPACs and runs db-deploy in AWS.</li>
+</ol>
+
+<h2 class="pb">3. What happens to each database</h2>
+<figure><svg viewBox="0 0 720 674" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#1d2433"><style>.lb{font-size:11px;fill:#475569;font-weight:600}</style><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker></defs><rect x="150" y="10" width="300" height="46" rx="8" fill="#eef2ff" stroke="#4338ca" stroke-width="1.6"/><text x="300.0" y="37.0" text-anchor="middle">For each of OmsAuth, OmsKyc, OmsCash, OmsOrders</text><line x1="300.0" y1="56" x2="300.0" y2="78" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><polygon points="300.0,78 450,118.0 300.0,158 150,118.0" fill="#fef3c7" stroke="#b45309" stroke-width="1.6"/><text x="300.0" y="122.0" text-anchor="middle">Database exists?</text><line x1="450" y1="118" x2="520" y2="118" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="456" y="112" class="lb">no</text><rect x="520" y="86" width="190" height="64" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="615.0" y="115.0" text-anchor="middle">CREATE DATABASE</text><text x="615.0" y="129.0" text-anchor="middle">(sequential, 10 min timeout)</text><line x1="615" y1="150" x2="615" y2="190" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><path d="M615,190 L450.0,190" fill="none" stroke="#475569" stroke-width="1.6"/><line x1="300.0" y1="158" x2="300.0" y2="190" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="308.0" y="172" class="lb">yes</text><rect x="150" y="190" width="300" height="56" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="215.0" text-anchor="middle">Compare DACPAC with the live database</text><text x="300.0" y="229.0" text-anchor="middle">generate the deploy script</text><line x1="300.0" y1="246" x2="300.0" y2="268" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><polygon points="300.0,268 450,308.0 300.0,348 150,308.0" fill="#fef3c7" stroke="#b45309" stroke-width="1.6"/><text x="300.0" y="312.0" text-anchor="middle">Any change statements?</text><line x1="450" y1="308" x2="520" y2="308" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="456" y="302" class="lb">no</text><rect x="520" y="276" width="190" height="64" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.6"/><text x="615.0" y="305.0" text-anchor="middle">Log: schema already</text><text x="615.0" y="319.0" text-anchor="middle">matches, nothing to do</text><line x1="300.0" y1="348" x2="300.0" y2="370" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="308.0" y="362" class="lb">yes</text><polygon points="300.0,370 450,410.0 300.0,450 150,410.0" fill="#fef3c7" stroke="#b45309" stroke-width="1.6"/><text x="300.0" y="407.0" text-anchor="middle">Could any change lose data?</text><text x="300.0" y="421.0" text-anchor="middle">(drop column with rows, narrower type)</text><line x1="450" y1="410" x2="520" y2="410" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="456" y="404" class="lb">yes</text><rect x="520" y="378" width="190" height="64" rx="8" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.6"/><text x="615.0" y="400.0" text-anchor="middle">Refused: the task fails and</text><text x="615.0" y="414.0" text-anchor="middle">nothing is applied. Rewrite the</text><text x="615.0" y="428.0" text-anchor="middle">change as expand, then contract</text><line x1="300.0" y1="450" x2="300.0" y2="472" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><text x="308.0" y="464" class="lb">no</text><rect x="150" y="472" width="300" height="46" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="499.0" text-anchor="middle">Apply the script (deadlock: retry, up to 3 more)</text><line x1="300.0" y1="518" x2="300.0" y2="540" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="150" y="540" width="300" height="46" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="567.0" text-anchor="middle">Ensure the service login (read/write, own DB only)</text><line x1="300.0" y1="586" x2="300.0" y2="608" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="150" y="608" width="300" height="56" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="300.0" y="633.0" text-anchor="middle">Verify the EF model matches the schema</text><text x="300.0" y="647.0" text-anchor="middle">(mismatch fails the release)</text></svg><figcaption>Figure 2. The decisions db-deploy makes for each database. The four databases are created one after the other, then compared and published in parallel.</figcaption></figure>
+<ul>
+  <li>A change that could lose data is <b>refused</b>; nothing is applied. Objects that are not in the project (for example the old <code>__EFMigrationsHistory</code> tables) are left alone.</li>
+  <li>A column added by hand to a table in the project is dropped again on the next publish (drift protection), provided it holds no data.</li>
+  <li>Logins, users and permissions are excluded from the schema project; db-deploy manages them.</li>
+  <li>The DacFx library leaves a thread running, so the task exits explicitly once its output is flushed; otherwise the container would idle for about 25 minutes.</li>
+</ul>
+
+<h2>4. How it runs in AWS</h2>
+<figure><svg viewBox="0 0 720 210" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#1d2433"><style>.lb{font-size:11px;fill:#475569;font-weight:600}</style><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker></defs><rect x="10" y="10" width="200" height="76" rx="8" fill="#eef2ff" stroke="#4338ca" stroke-width="1.6"/><text x="110.0" y="45.0" text-anchor="middle">Pipeline step "Run DB package"</text><text x="110.0" y="59.0" text-anchor="middle">release.sh run-task db-deploy</text><line x1="210" y1="48" x2="250" y2="48" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="250" y="10" width="220" height="76" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="360.0" y="38.0" text-anchor="middle">ECS Fargate task</text><text x="360.0" y="52.0" text-anchor="middle">2 vCPU, 4 GB</text><text x="360.0" y="66.0" text-anchor="middle">image db-deploy:DbReleaseId</text><line x1="470" y1="48" x2="510" y2="48" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="510" y="10" width="200" height="76" rx="8" fill="#dcfce7" stroke="#15803d" stroke-width="1.6"/><text x="610.0" y="38.0" text-anchor="middle">RDS SQL Server</text><text x="610.0" y="52.0" text-anchor="middle">four databases on one instance</text><text x="610.0" y="66.0" text-anchor="middle">admin login from Secrets Manager</text><rect x="10" y="120" width="200" height="76" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="110.0" y="148.0" text-anchor="middle">Reads Secrets Manager:</text><text x="110.0" y="162.0" text-anchor="middle">admin password, a password</text><text x="110.0" y="176.0" text-anchor="middle">per service login, seed admins</text><line x1="110" y1="120" x2="300" y2="86" stroke="#475569" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#a)"/><rect x="250" y="120" width="220" height="76" rx="8" fill="#e6f4f2" stroke="#0f766e" stroke-width="1.6"/><text x="360.0" y="148.0" text-anchor="middle">Logs to CloudWatch</text><text x="360.0" y="162.0" text-anchor="middle">/omsonaws/ecs</text><text x="360.0" y="176.0" text-anchor="middle">stream db-deploy/db-deploy/TASKID</text><line x1="360" y1="86" x2="360" y2="120" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/><rect x="510" y="120" width="200" height="76" rx="8" fill="#fee2e2" stroke="#b91c1c" stroke-width="1.6"/><text x="610.0" y="148.0" text-anchor="middle">Exit code 0 = pipeline continues</text><text x="610.0" y="162.0" text-anchor="middle">non-zero = pipeline stops,</text><text x="610.0" y="176.0" text-anchor="middle">apps not switched</text><line x1="470" y1="158" x2="510" y2="158" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/></svg><figcaption>Figure 3. The db-deploy task, what it reads and where its result goes.</figcaption></figure>
+<table>
+  <tr><th style="width:26%">Step in the pipeline</th><th>Detail</th></tr>
+  <tr><td>Snapshot</td><td>Manual RDS snapshot <code>omsonaws-predeploy-&lt;release&gt;</code> first (newest 3 kept).</td></tr>
+  <tr><td>Stage</td><td>The stack is updated with only the new database package; the apps stay on the current release.</td></tr>
+  <tr><td>Run</td><td><code>release.sh run-task db-deploy</code> starts the task, waits, prints its log and fails the pipeline on a non-zero exit code.</td></tr>
+  <tr><td>Re-run on its own</td><td><i>Actions, Run batch job</i> with <code>job = db-deploy</code>. It is safe to repeat.</td></tr>
+  <tr><td>Fresh environment</td><td>On an empty server the same task creates the databases, applies the full schema and seeds the reference data, so a rebuild needs no extra database step.</td></tr>
+</table>
+
+<h2>5. Troubleshooting</h2>
+<table>
+  <tr><th style="width:30%">Symptom in the db-deploy log</th><th style="width:34%">Likely cause</th><th>What to do</th></tr>
+  <tr><td>Transaction was deadlocked, chosen as victim</td><td>Several databases created or published at once on a new server.</td><td>The task now creates databases one at a time and retries a deadlock up to three more times. If it still fails, re-run db-deploy.</td></tr>
+  <tr><td>Execution Timeout Expired</td><td>Small instance busy, or a long statement.</td><td>Creation has a 10 minute timeout and publishing 600 s. Re-run; check RDS CPU and free memory.</td></tr>
+  <tr><td>Data loss refused / possible data loss</td><td>The change drops or narrows something that holds rows.</td><td>Split it: add the new column, copy, switch the code, drop the old one in a later release.</td></tr>
+  <tr><td>EF model and schema differ</td><td>Entity changed without the SQL file (or the reverse), or a NOT NULL column without a default is unknown to the model.</td><td>Update both together; run <code>-- verify</code> locally.</td></tr>
+  <tr><td>Login failed for a service account</td><td>Password in Secrets Manager out of step with the login.</td><td>Re-run db-deploy; it resets each login password from the secret.</td></tr>
+  <tr><td>Task exit code 139 on the batch jobs</td><td>The databases do not exist yet (jobs started before the first successful db-deploy).</td><td>Expected during a first build; clears after db-deploy succeeds.</td></tr>
+</table>
+<p class="small">Where to look: the log stream <code>db-deploy/db-deploy/&lt;task id&gt;</code> in CloudWatch group <code>/omsonaws/ecs</code>, the pipeline run on GitHub, and <code>db/Oms.DbDeploy/Program.cs</code>. Undoing a release is covered in <code>OMS-Database-Deployment-and-Rollback.pdf</code> and <code>OMS-Application-Rollback.pdf</code>.</p>
+
+</body></html>
