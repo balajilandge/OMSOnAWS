@@ -1,0 +1,116 @@
+<div class="cover">
+  <h1>Disaster recovery plan</h1>
+  <div class="sub">How the OMS on AWS survives the loss of a database, a data centre, a region or a bad release, and what to build to get there</div>
+  <div class="meta">
+    <div>Proposed RTO<b>4 hours (region loss)</b></div>
+    <div>Proposed RPO<b>15 minutes</b></div>
+    <div>Strategy<b>Backup and restore, then pilot light</b></div>
+    <div>Status<b>Plan: targets need sign-off</b></div>
+  </div>
+</div>
+
+<div class="callout"><b>Read first.</b> Today the system has good protection against a bad release and against data damage inside one region, but <b>no protection against losing the region</b>: there is no copy of the data or the release files anywhere else. This plan keeps the cost low (backup and restore first) and lists three decisions only you can make: the recovery targets, the DR region and the custom domain (section 9). Times in this plan are estimates; the first drill will replace them with measured values.</div>
+
+<h2>1. Targets</h2>
+<p><b>RTO</b> is how long the service may be down; <b>RPO</b> is how much recent data may be lost. The values below are proposals for a system with about 10,000 orders a day and money moving through cash ledgers.</p>
+<table>
+  <tr><th style="width:24%">Scenario</th><th style="width:15%">Proposed RTO</th><th style="width:15%">Proposed RPO</th><th>Why this target</th></tr>
+  <tr><td>Bad release</td><td>15 minutes</td><td>0</td><td>Already met: automatic and manual rollback (see the rollback documents).</td></tr>
+  <tr><td>Data damaged or deleted by mistake</td><td>2 to 4 hours</td><td>5 minutes</td><td>Point-in-time restore inside the region (last 7 days).</td></tr>
+  <tr><td>One data centre (AZ) fails</td><td>2 hours</td><td>5 minutes</td><td>The database runs in a single AZ, so it is restored into another AZ.</td></tr>
+  <tr><td>Whole region fails</td><td>4 hours</td><td>15 minutes</td><td>Needs the cross-region copies in this plan.</td></tr>
+  <tr><td>Account lost or hijacked</td><td>1 day</td><td>24 hours</td><td>Needs backups in a separate account (phase 3).</td></tr>
+</table>
+
+<h2 class="pb">2. What survives today</h2>
+<table>
+  <tr><th style="width:21%">Component</th><th style="width:34%">Protection today</th><th>Gap for disaster recovery</th></tr>
+  <tr><td><b>RDS SQL Server (4 databases)</b></td><td>Single AZ; 7-day automated backups with point-in-time restore; deletion protection; final snapshot on stack delete; manual snapshot before each deploy (newest 3).</td><td>Everything is in one region and one account. A single AZ means an AZ outage stops the database. Not encrypted. The tear-down script deletes all snapshots on purpose.</td></tr>
+  <tr><td><b>Release files (S3) and images (ECR)</b></td><td>Immutable releases kept 180 days (S3), last 30 images (ECR).</td><td>No versioning, no copy in another region. A region loss removes the ability to redeploy a release.</td></tr>
+  <tr><td><b>Secrets (9)</b></td><td>In Secrets Manager; database logins are reset by db-deploy from the secret on each run.</td><td>Not replicated. A rebuild creates new secrets (new JWT key, new admin passwords), so every user is signed out.</td></tr>
+  <tr><td><b>Application, infra, pipeline</b></td><td>All in GitHub; one script builds the whole environment (proven by the full rebuild on 28 to 29 November).</td><td>GitHub is a dependency: if it is unreachable nothing can be deployed (the running system is unaffected).</td></tr>
+  <tr><td><b>Messages (SQS) and sagas</b></td><td>Outbox in each database, inbox de-duplication, idempotent Cash commands, saga timeouts that re-send after 2 minutes.</td><td>Strong: after a database restore, unsent messages are re-sent and stuck orders re-drive themselves. Events that were already marked sent but never arrived (for example KycStatusChanged) need the reconciliation in section 5.</td></tr>
+  <tr><td><b>DynamoDB (3 tables)</b></td><td>Rate-limit counters are throw-away; SMS log and chat data expire by TTL.</td><td>No point-in-time recovery on the SMS log. Low value, low cost to fix.</td></tr>
+  <tr><td><b>Portals and API address</b></td><td>CloudFront default addresses.</td><td>A rebuild changes every URL, so users would have to be told. A custom domain removes this problem.</td></tr>
+  <tr><td><b>Network</b></td><td>Lambdas in two or more AZs.</td><td>The three interface endpoints (SQS, X-Ray, DynamoDB) sit in one AZ. If that AZ fails, event handling breaks until it returns.</td></tr>
+</table>
+
+<h2 class="pb">3. Strategy options</h2>
+<table>
+  <tr><th style="width:18%">Option</th><th style="width:20%">What it means</th><th style="width:17%">Region-loss RTO / RPO</th><th style="width:16%">Extra cost per month</th><th>Fit</th></tr>
+  <tr><td><b>Backup and restore</b> (recommended now)</td><td>Copy data and release files to another region; build and restore there only when needed.</td><td>about 4 h / 15 min</td><td>about $10 to $15</td><td>Matches the size of the system. Everything needed is already scripted.</td></tr>
+  <tr><td><b>Pilot light</b> (phase 3, optional)</td><td>Also keep the network pieces and the stack ready in the DR region with no traffic; restore only the database on failover.</td><td>about 2 h / 15 min</td><td>about $40 on top</td><td>Worth it if 4 hours is too long.</td></tr>
+  <tr><td><b>Warm standby</b></td><td>A running copy with a live database replica.</td><td>minutes / seconds</td><td>large</td><td>Not possible with SQL Server Express (no Multi-AZ and no replicas); it needs Standard or Enterprise edition, which costs many times the current database.</td></tr>
+  <tr><td><b>Active-active</b></td><td>Two live regions at once.</td><td>about zero</td><td>very large</td><td>Not justified, and the single-writer SQL Server design does not fit.</td></tr>
+</table>
+
+<h2>4. Recommended design</h2>
+<figure>@@SVG1@@<figcaption>Figure 1. What is copied to the DR region continuously (left to right) and what is created only on failover (amber).</figcaption></figure>
+<ul>
+  <li><b>Database:</b> turn on <i>cross-region automated backups</i> for the RDS instance. AWS copies the snapshots and the transaction logs to the DR region, so a point-in-time restore is possible there within minutes of the failure. AWS lists this feature for all RDS for SQL Server editions, Express included; confirm the Express restore in the first drill.</li>
+  <li><b>Release files:</b> turn on versioning for the artifacts bucket and replicate it to a bucket in the DR region; replicate the two ECR repositories. Then any stored release can be deployed there (the pipeline's redeploy mode needs no build).</li>
+  <li><b>Secrets:</b> replicate the Secrets Manager secrets, so the JWT key and logins stay the same and users stay signed in.</li>
+  <li><b>Stack:</b> the same CloudFormation template creates the environment in the DR region. Two small changes are needed: a parameter that creates the database from a snapshot, and the region as a pipeline input.</li>
+  <li><b>Address:</b> put a custom domain in front of the six portals (Route 53 or your own DNS, low TTL). Failover is then one DNS change instead of new URLs for every user.</li>
+  <li><b>Pipeline:</b> the GitHub OIDC role is global, so the same role deploys to the DR region.</li>
+</ul>
+
+<h2 class="pb">5. Failover runbook (region loss)</h2>
+<figure>@@SVG2@@<figcaption>Figure 2. Failover steps with estimated times. Steps 3 and 4 dominate; a pilot light removes most of step 4.</figcaption></figure>
+<ol>
+  <li><b>Declare.</b> Confirm the region problem (AWS Health Dashboard, alarms, the health URL on a portal). One named person has authority to declare; write the time.</li>
+  <li><b>Freeze.</b> Stop deployments, record the last good release id (the live release is stamped in the portals and in <code>/api/&lt;service&gt;/health</code>), and tell staff.</li>
+  <li><b>Restore the database.</b> In the DR region, restore the replicated automated backup to the latest restorable time and take a snapshot of the result.</li>
+  <li><b>Create the stack.</b> Run the pipeline against the DR region with that release id and the restored snapshot; it builds the Lambdas, API, queues, jobs and alarms from the replicated release files.</li>
+  <li><b>Verify.</b> Run db-deploy (it should change nothing and resets the service-login passwords), then the smoke test for both tenants; check the rate limiter, SMS gateway and queues.</li>
+  <li><b>Switch traffic.</b> Point the custom domain at the DR CloudFront addresses. Keep the primary stack untouched for investigation.</li>
+  <li><b>Reconcile.</b> The recovered data is at most 15 minutes old.
+    <ul>
+      <li>Unsent outbox messages are re-sent on their own; overdue order sagas re-send their Cash commands (Cash is idempotent).</li>
+      <li>Replay the missing window against the outside sources of truth: ANB statements for deposits and withdrawals, and APX for NAVs and executed orders.</li>
+      <li>Look for sagas in <code>NeedsAttention</code>, accounts missing after a KYC approval, and customers whose registration event was lost; contact customers whose last orders disappeared.</li>
+    </ul></li>
+</ol>
+<p><b>Failback</b> is a planned, quiet-hours repeat in the other direction once the primary region is healthy: restore a fresh copy there, redeploy, switch DNS back, and delete the DR stack. Do it only after a calm decision, not in the first days.</p>
+
+<h2>6. Other scenarios</h2>
+<table>
+  <tr><th style="width:24%">Scenario</th><th>Response</th></tr>
+  <tr><td><b>One AZ fails</b></td><td>Lambdas and API Gateway continue in the other AZs. The database stops: restore the latest point in time into a different AZ (about 30 to 60 minutes) and point the stack at it. To avoid the endpoint problem, put the three interface endpoints in two AZs.</td></tr>
+  <tr><td><b>Data damaged by a bug or mistake</b></td><td>Restore a point in time to a <i>new</i> instance, compare, then copy back only what is needed or switch over. Do not restore over the live instance. Schema changes follow expand/contract, so the previous release still runs.</td></tr>
+  <tr><td><b>Bad release</b></td><td>Automatic rollback, or run the workflow with the earlier release id (about 2 to 3 minutes in the drill).</td></tr>
+  <tr><td><b>Account compromise or ransomware</b></td><td>Revoke the access keys and the OIDC role, restore from backups held in a separate backup account, rotate every secret. Needs phase 3.</td></tr>
+  <tr><td><b>GitHub unavailable</b></td><td>The running system is not affected. For an urgent fix, run the build and deploy scripts from a trusted workstation with the same AWS role.</td></tr>
+  <tr><td><b>SMS provider or Bedrock outage</b></td><td>Messages wait in the queue and retry, then go to the dead-letter queue (14 days) for redrive. A second SMS provider behind the same adapter is the long-term fix.</td></tr>
+</table>
+
+<h2 class="pb">7. What to build, in order</h2>
+<table>
+  <tr><th style="width:11%">Phase</th><th style="width:47%">Work</th><th style="width:14%">Effort</th><th>Monthly cost</th></tr>
+  <tr><td><b>0. Now</b></td><td>Agree the targets. Turn on S3 versioning for the artifacts bucket. Turn on point-in-time recovery for the DynamoDB SMS table. Keep a manual database snapshot outside the tear-down script's reach (the script deletes all snapshots on purpose; add a switch). Write the runbook owner and phone list. Use MFA and a break-glass admin instead of daily root use.</td><td>1 day</td><td>under $1</td></tr>
+  <tr><td><b>1. Copies</b></td><td>Cross-region automated backups for RDS; S3 replication for the artifacts bucket; ECR replication; Secrets Manager replicas; endpoints in two AZs in the primary region. Alarms on replication lag.</td><td>3 to 5 days</td><td>about $10 to $15, plus about $22 for the second-AZ endpoints</td></tr>
+  <tr><td><b>2. Make it restorable</b></td><td>Stack parameter for creating the database from a snapshot; region as a pipeline input; custom domain with low TTL; encrypt the database at the same time (a restore from snapshot is the way to turn encryption on). <b>First drill:</b> restore, deploy and smoke-test in the DR region and write down the real times.</td><td>1 to 2 weeks</td><td>about $1 for DNS</td></tr>
+  <tr><td><b>3. Harden</b></td><td>Pilot light in the DR region (network, endpoints, firewall, stack kept ready); backups in a separate account with a vault lock; second SMS provider; yearly full failover drill.</td><td>2 to 3 weeks</td><td>about $40 for the pilot light</td></tr>
+</table>
+<p class="small">Costs use the same unit prices as the cost estimate (replicated backup storage about $0.095 per GB-month, copies in S3 $0.023, ECR $0.10, secret $0.40, interface endpoint about $7.30 per month per AZ). They are estimates for about 15 GB of database and 40 GB of release files; confirm in the AWS Pricing Calculator. Against the current bill of about $120 a month, phase 0 to 2 adds roughly 10%.</p>
+
+<h2>8. Keeping it working</h2>
+<ul>
+  <li><b>Test, do not assume:</b> a restore drill every quarter (restore the latest backup in the DR region, compare row counts, delete it) and a full failover drill once a year. A backup that was never restored is not a backup.</li>
+  <li><b>Watch the copies:</b> alarm when cross-region backup replication, S3 replication or ECR replication stops or lags.</li>
+  <li><b>Measure RPO:</b> record the latest restorable time of the replicated backup each day; it should stay under 15 minutes.</li>
+  <li><b>Change control:</b> a new database, bucket, queue or secret is added to the replication and to this plan in the same change.</li>
+  <li><b>Roles:</b> an incident lead (declares and decides), a technical lead (runs the steps), a communications lead (staff, tenants, customers), each with a named deputy.</li>
+  <li><b>Documents to keep with this plan:</b> the application and database rollback documents, the build and tear-down scripts (<code>infra/ops</code>) and the architecture diagrams.</li>
+</ul>
+
+<h2 class="pb">9. Decisions needed from you</h2>
+<table>
+  <tr><th style="width:26%">Decision</th><th>Notes</th></tr>
+  <tr><td><b>Recovery targets</b></td><td>Confirm or change RTO 4 hours and RPO 15 minutes. Tighter targets move the design to a pilot light (about +$40 a month) and, for seconds-level targets, to Standard edition (a large cost step).</td></tr>
+  <tr><td><b>DR region and data residency</b></td><td>Both tenants are Saudi financial institutions, so regulators may restrict where customer data may be stored (central-bank and capital-market rules, the personal data law). AWS has said its first Saudi region is due in <a href="https://www.zawya.com/en/press-release/aws-to-launch-first-cloud-infrastructure-region-in-the-kingdom-of-saudi-arabia-by-december-2026-473490">December 2026</a>; Bahrain and UAE regions exist, but reports in 2026 listed the UAE region as <a href="https://www.datacenterdynamics.com/en/news/aws-and-humain-commit-to-bringing-50mw-online-at-saudi-ai-zone-by-2028/">disrupted</a>. Get compliance advice before choosing, and decide whether production should move to the Saudi region when it opens, with the DR region as its pair. The production system currently runs in us-east-1.</td></tr>
+  <tr><td><b>Custom domain</b></td><td>Needed for a clean failover; needs a domain the tenants agree to and a certificate in CloudFront.</td></tr>
+  <tr><td><b>Database edition</b></td><td>Keep Express (backup and restore only, 10 GB per database limit) or move to Standard with Multi-AZ (AZ failover in minutes, higher cost). The 10 GB limit matters for the Orders database within about a year at current volume.</td></tr>
+  <tr><td><b>Budget and owner</b></td><td>About $10 to $15 a month for backup and restore (plus the second-AZ endpoints, about $22), about $40 more for a pilot light, and a named owner for drills.</td></tr>
+</table>
+<p class="small">Sources for facts about AWS features: <a href="https://aws.amazon.com/about-aws/whats-new/2021/05/amazon-rds-for-sql-server-supports-managed-disaster-recovery-with-amazon-rds-cross-region-automated-backups">RDS for SQL Server cross-region automated backups</a>, <a href="https://aws.amazon.com/blogs/database/managed-disaster-recovery-with-amazon-rds-for-sql-server-using-cross-region-automated-backups">AWS database blog on managed disaster recovery for SQL Server</a>. Facts about this system come from <code>infra/gen_stack.py</code>, <code>infra/ops</code>, <code>api/Oms.Core</code> and the earlier documents in <code>docs/</code>.</p>

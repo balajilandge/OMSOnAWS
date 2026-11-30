@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Warm standby monthly cost</title>
+<style>
+  @page { size: A4; margin: 14mm 13mm 15mm 13mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1d2433; font-size: 9.8pt; line-height: 1.42; margin: 0; background: #fff; }
+  h1 { font-size: 23pt; margin: 0 0 4px; }
+  h2 { font-size: 13.5pt; margin: 18px 0 8px; padding-bottom: 4px; border-bottom: 2px solid #0f766e; break-after: avoid; }
+  h3 { font-size: 10.8pt; margin: 12px 0 6px; break-after: avoid; }
+  p { margin: 0 0 7px; }
+  ul, ol { margin: 0 0 7px; padding-left: 18px; } li { margin-bottom: 2px; }
+  code { font-family: Consolas, monospace; font-size: 8.5pt; background: #f1f3f6; padding: 0 3px; border-radius: 3px; }
+  table { width: 100%; border-collapse: collapse; margin: 5px 0 11px; font-size: 8.8pt; }
+  th, td { border: 1px solid #d9dee7; padding: 4px 6px; text-align: left; vertical-align: top; }
+  th { background: #f1f3f6; font-weight: 600; }
+  tr { break-inside: avoid; }
+  .cover { border-left: 6px solid #0f766e; padding: 6px 0 6px 16px; margin-bottom: 14px; }
+  .sub { color: #5b6475; font-size: 11pt; }
+  .meta { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0 4px; }
+  .meta div { background: #f1f3f6; border-radius: 6px; padding: 6px 9px; font-size: 8.4pt; color: #5b6475; }
+  .meta b { display: block; font-size: 10.2pt; color: #1d2433; }
+  .callout { background: #e6f4f2; border-radius: 6px; padding: 9px 12px; margin: 8px 0 12px; }
+  .layer { break-after: avoid; }
+  .pb { break-before: page; }
+  .layer td { background: #e6f4f2; font-weight: 700; color: #0f766e; }
+  .svc { font-weight: 600; white-space: nowrap; }
+  .small { font-size: 8.4pt; color: #5b6475; }
+  .keep { break-inside: avoid; }
+  .tag { display: inline-block; font-size: 7.8pt; padding: 0 5px; border-radius: 8px; background: #eef2ff; color: #3730a3; margin-right: 2px; white-space: nowrap; }
+  .no { color: #b91c1c; font-weight: 600; } .later { color: #92400e; font-weight: 600; }
+  svg { width: 100%; height: auto; display: block; margin: 6px 0 10px; }
+  figure { margin: 0 0 8px; break-inside: avoid; } figcaption { font-size: 8.4pt; color: #5b6475; }
+  td, th { vertical-align: top; }
+</style>
+</head>
+<body>
+<div class="cover">
+  <h1>Warm standby: what it adds to the monthly bill</h1>
+  <div class="sub">Cost of running a second, always-on copy of the OMS in another region, for 100 registrations and 10,000 orders a day</div>
+  <div class="meta">
+    <div>Today<b>about $120 / month</b></div>
+    <div>Warm standby adds<b>about $1,474</b></div>
+    <div>New total<b>about $1,594</b></div>
+    <div>Main driver<b>SQL Server licence</b></div>
+  </div>
+</div>
+
+<div class="callout"><b>Read this as an estimate.</b> Warm standby is mostly a database decision. SQL Server Express (what runs today) cannot feed a live standby, so a warm standby needs a paid SQL Server edition on both sides. That licence, not the extra AWS services, is almost all of the cost. The SQL Server prices come from third-party price summaries and are not confirmed against AWS (section 6).</div>
+
+<h2>1. Summary</h2>
+<figure><svg viewBox="0 0 720 240" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif" fill="#1d2433"><style>.lb2{font-size:12px}</style><text x="272" y="29" text-anchor="end" class="lb2">Today</text><rect x="280" y="12" width="13.1" height="24" rx="3" fill="#6b7280"/><text x="301.1" y="29" class="lb2" style="font-weight:700">$120</text><text x="272" y="67" text-anchor="end" class="lb2">Backup and restore</text><rect x="280" y="50" width="14.4" height="24" rx="3" fill="#1d4ed8"/><text x="302.4" y="67" class="lb2" style="font-weight:700">$132</text><text x="272" y="105" text-anchor="end" class="lb2">Pilot light</text><rect x="280" y="88" width="18.8" height="24" rx="3" fill="#1d4ed8"/><text x="306.8" y="105" class="lb2" style="font-weight:700">$172</text><text x="272" y="143" text-anchor="end" class="lb2">Warm standby, Standard</text><rect x="280" y="126" width="174.2" height="24" rx="3" fill="#c2410c"/><text x="462.2" y="143" class="lb2" style="font-weight:700">$1,594</text><text x="272" y="181" text-anchor="end" class="lb2">Warm standby, Standard + Multi-AZ</text><rect x="280" y="164" width="252.3" height="24" rx="3" fill="#c2410c"/><text x="540.3" y="181" class="lb2" style="font-weight:700">$2,310</text><text x="272" y="219" text-anchor="end" class="lb2">Warm standby, Enterprise replica (indicative)</text><rect x="280" y="202" width="330.0" height="24" rx="3" fill="#b91c1c"/><text x="618.0" y="219" class="lb2" style="font-weight:700">$3,021</text></svg><figcaption>Figure 1. Estimated total monthly bill for each disaster recovery level, same workload (list prices, us-east-1 plus the DR region).</figcaption></figure>
+<table>
+  <tr><th style="width:30%">Level</th><th style="width:14%;text-align:right">Extra per month</th><th style="width:14%;text-align:right">Total</th><th>Region-loss recovery (estimate)</th></tr>
+  <tr><td>Today (no copy elsewhere)</td><td style="text-align:right">$0</td><td style="text-align:right">$120</td><td>No data copy: the data would be lost.</td></tr>
+  <tr><td>Backup and restore</td><td style="text-align:right">about $12.00</td><td style="text-align:right">$132</td><td>about 4 hours, up to 15 minutes of data lost</td></tr>
+  <tr><td>Pilot light</td><td style="text-align:right">about $52.00</td><td style="text-align:right">$172</td><td>about 2 hours, up to 15 minutes of data lost</td></tr>
+  <tr><td><b>Warm standby (Standard edition)</b></td><td style="text-align:right"><b>about $1,474</b></td><td style="text-align:right"><b>$1,594</b></td><td>about 30 to 60 minutes, a few minutes of data lost</td></tr>
+  <tr><td>Warm standby + Multi-AZ primary</td><td style="text-align:right">about $2,190</td><td style="text-align:right">$2,310</td><td>as above, and an AZ failure is also handled automatically</td></tr>
+  <tr><td>Warm standby, Enterprise replica</td><td style="text-align:right">about $2,901 (indicative)</td><td style="text-align:right">$3,021</td><td>about 15 to 30 minutes, seconds of data lost</td></tr>
+</table>
+<p>In plain terms: a warm standby costs roughly <b>13 times today's bill</b>. The standby adds about $42.73 for the services around the database, and about $1,432 for the two SQL Server Standard databases and their small helpers.</p>
+
+<h2 class="pb">2. What warm standby means for this system</h2>
+<ul>
+  <li><b>A second copy that is already running</b> in another region: the same stack (Lambdas, API, queues, portals, alarms) deployed and kept ready but with its job schedules paused, plus a database that is kept up to date continuously. On a failover you promote the database and switch the domain.</li>
+  <li><b>The database is the hard part.</b> The data lives in four SQL Server databases. SQL Server Express supports neither Multi-AZ nor replicas. AWS documents two ways to keep a live standby in another region:
+    <ul>
+      <li><b>Standard edition with transaction-log shipping:</b> RDS exposes the transaction log backups, which are copied to the other region and applied to a standby instance that runs all the time. AWS says this gives the lowest recovery-point objective for Standard edition; the sample design uses a production instance, a DR instance and a small tracking instance, and the DR instance can be single-AZ to save cost.</li>
+      <li><b>Enterprise edition with a cross-region read replica:</b> simpler and faster, and much more expensive.</li>
+    </ul></li>
+  <li><b>Everything else is cheap to keep warm.</b> Lambda, API Gateway, SQS, DynamoDB, CloudFront and Fargate charge only when used, so a standby stack with no traffic costs almost nothing. The always-on items are the three network endpoints, the firewall, the secret replicas and the alarms.</li>
+  <li><b>It also needs the primary database to change edition</b> (Express to Standard), which means a planned migration with a short outage. As a side effect the 10 GB per database limit of Express goes away.</li>
+</ul>
+
+<h2>3. Cost by component: warm standby on Standard edition</h2>
+<table>
+  <tr><th style="width:31%">Item</th><th>Calculation</th><th style="width:13%;text-align:right">Monthly</th></tr>
+  <tr><td><b>Primary database: Express to Standard</b></td><td>db.m5.large Standard 730 h x $0.977 replaces Express $16.06</td><td style="text-align:right"><b>$697</b></td></tr><tr><td><b>DR database (running standby)</b></td><td>db.m5.large Standard, single AZ: 730 h x $0.977</td><td style="text-align:right"><b>$713</b></td></tr><tr><td><b>DR database storage</b></td><td>20 GB gp2 x $0.115</td><td style="text-align:right"><b>$2.30</b></td></tr><tr><td><b>Tracking instance (assumed small Express)</b></td><td>db.t3.micro 730 h x $0.022 + 20 GB</td><td style="text-align:right"><b>$18.36</b></td></tr><tr><td><b>Log backup copy to the DR region</b></td><td>about 6 GB a month stored and transferred</td><td style="text-align:right"><b>$0.50</b></td></tr><tr><td><b>VPC interface endpoints (3, one AZ)</b></td><td>SQS, X-Ray, DynamoDB: 3 x 730 h x $0.01</td><td style="text-align:right"><b>$21.90</b></td></tr><tr><td><b>AWS WAF in the DR region</b></td><td>web ACL $5 + 4 rules $4 (requests cost nothing while idle)</td><td style="text-align:right"><b>$9.00</b></td></tr><tr><td><b>Secrets Manager replicas</b></td><td>9 x $0.40</td><td style="text-align:right"><b>$3.60</b></td></tr><tr><td><b>CloudWatch alarms</b></td><td>20 x $0.10</td><td style="text-align:right"><b>$2.00</b></td></tr><tr><td><b>ECR, S3 copies of images and releases</b></td><td>15 GB x $0.10 + 23 GB x $0.023 + replication transfer</td><td style="text-align:right"><b>$2.23</b></td></tr><tr><td><b>Route 53 and domain</b></td><td>hosted zone, 2 health checks, domain share</td><td style="text-align:right"><b>$3.00</b></td></tr><tr><td><b>Logs, traces and log-copy jobs</b></td><td>small, idle</td><td style="text-align:right"><b>$1.00</b></td></tr><tr><td><b>Lambda, API Gateway, SQS, DynamoDB, CloudFront, Fargate</b></td><td>deployed, no traffic, schedules paused: pay per use only</td><td style="text-align:right"><b>$0.00</b></td></tr>
+  <tr><td><b>Total added</b></td><td></td><td style="text-align:right"><b>$1,474</b></td></tr>
+</table>
+<table>
+  <tr><th style="width:31%">Variant</th><th>What changes</th><th style="width:13%;text-align:right">Added in total</th></tr>
+  <tr><td><b>Standard, single-AZ primary</b></td><td>the table above</td><td style="text-align:right"><b>$1,474</b></td></tr>
+  <tr><td>Standard + Multi-AZ primary</td><td>a second primary instance in another AZ ($713) and its storage; assumes Multi-AZ costs twice the single-AZ price</td><td style="text-align:right">$2,190</td></tr>
+  <tr><td>Enterprise with read replica (indicative)</td><td>both instances priced at about 2 times the Standard rate; Enterprise price not verified, get a quote</td><td style="text-align:right">$2,901</td></tr>
+</table>
+
+<h2 class="pb">4. How the workload changes it</h2>
+<p>The standby is a fixed cost. It barely moves with volume: the only part that grows is the log copy (a few GB a month at 10,000 orders a day, a few cents per GB). What does move with volume is the bill after a failover, when the DR region carries the whole workload and costs the same as the primary region does today.</p>
+<table>
+  <tr><th>Orders per day</th><th style="text-align:right">Standby added (fixed)</th><th style="text-align:right">Primary region today (variable part only)</th><th style="text-align:right">Total in normal times</th></tr>
+  <tr><td>5,000</td><td style="text-align:right">$1,474</td><td style="text-align:right">$35.11</td><td style="text-align:right"><b>$1,569</b></td></tr><tr><td>10,000</td><td style="text-align:right">$1,474</td><td style="text-align:right">$60.27</td><td style="text-align:right"><b>$1,594</b></td></tr><tr><td>20,000</td><td style="text-align:right">$1,474</td><td style="text-align:right">$111</td><td style="text-align:right"><b>$1,645</b></td></tr><tr><td>50,000</td><td style="text-align:right">$1,474</td><td style="text-align:right">$263</td><td style="text-align:right"><b>$1,798</b></td></tr>
+</table>
+<p>Two volume effects to watch. First, db.m5.large is the smallest Standard instance I assumed; at several times the current volume a larger instance (about twice the price per size step) will be needed on <b>both</b> sides, which doubles the main cost. Second, during a failover you pay for two regions for as long as both run (the failed region is usually idle).</p>
+
+<h2>5. Is it worth it?</h2>
+<ul>
+  <li><b>For about $1,474 more a month</b> recovery drops from hours to under an hour, and data loss from minutes to a few minutes. Against orders worth money, the question is the cost of an hour of downtime and of 15 minutes of lost orders, compared with about $1,462 a month more than backup and restore.</li>
+  <li><b>The cheaper step is the pilot light</b> (about $52.00 extra): about 2 hours of recovery for under a tenth of the warm standby cost. Many systems of this size stop there.</li>
+  <li><b>If you want warm standby without paying SQL Server licences,</b> the long-term answer is a different database engine (for example Aurora PostgreSQL with a global database, which replicates across regions in seconds). That is a migration project, not a configuration change, and is not priced here.</li>
+  <li><b>An alternative for the licence cost:</b> run Standard in the DR region only after a disaster (restore on demand) and keep Express in normal times. That is the pilot light, and it does not need the edition change.</li>
+</ul>
+
+<h2 class="pb">6. Assumptions and how sure the numbers are</h2>
+<table>
+  <tr><th style="width:36%">Price used</th><th>Confidence</th></tr>
+  <tr><td>SQL Server Standard, db.m5.large, single AZ, licence included: $0.977 per hour ($713 a month)</td><td><b>Not confirmed.</b> Several third-party price lists agree on $0.977, but I could not read AWS's own page. Check the <a href="https://aws.amazon.com/rds/sqlserver/pricing/">RDS SQL Server pricing page</a>. Every $0.10 per hour of difference changes the total by about $146 (two instances).</td></tr>
+  <tr><td>Multi-AZ at twice the single-AZ price</td><td>Standard rule of thumb for RDS; confirm for SQL Server.</td></tr>
+  <tr><td>Smallest usable Standard instance is db.m5.large</td><td>Assumption. A smaller class would lower the cost; I could not verify which smaller classes allow Standard edition.</td></tr>
+  <tr><td>Tracking instance is a small Express instance</td><td>Assumption from the AWS design (it names a tracking instance but I did not read its sizing). Adds about $18.36.</td></tr>
+  <tr><td>Enterprise at about twice the Standard rate</td><td>Indicative only; no price found. Ask AWS or use the Pricing Calculator.</td></tr>
+  <tr><td>Cross-region copy, S3, ECR, endpoints, WAF, Secrets Manager, Route 53, alarms</td><td>Same unit prices as the monthly cost estimate (see that document).</td></tr>
+  <tr><td>Not included</td><td>The one-off cost of migrating Express to Standard and building the failover, engineering time for drills, SQL Server licences you might bring yourself, tax and support plans, and SMS charges.</td></tr>
+</table>
+<p class="small">Design facts from the AWS guidance on <a href="https://docs.aws.amazon.com/prescriptive-guidance/latest/dr-standard-edition-amazon-rds/native-transaction-log-backup.html">native transaction log backup replication</a> and the AWS database blog on <a href="https://aws.amazon.com/blogs/database/implement-amazon-rds-for-sql-server-standard-edition-cross-region-disaster-recovery-using-access-to-transaction-log-backups-feature">Standard edition cross-region disaster recovery</a>; I read search summaries of these pages, not the full text. The baseline of $120 comes from <code>OMS-AWS-Monthly-Cost-Estimate.pdf</code>; the recovery plan is in <code>OMS-Disaster-Recovery-Plan.pdf</code>. Regenerate with <code>python docs/src/gen_warmcost.py</code>.</p>
+
+</body></html>

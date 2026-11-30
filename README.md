@@ -286,6 +286,12 @@ High-level architecture diagram (simple, easy to read): [`docs/aws-architecture-
 
 Estimated monthly AWS bill (100 registrations and 10,000 orders a day, with assumptions, charts and ways to lower it): [`docs/OMS-AWS-Monthly-Cost-Estimate.pdf`](docs/OMS-AWS-Monthly-Cost-Estimate.pdf) (source `docs/src/aws-cost-estimate.html`, numbers from `docs/src/gen_costdoc.py`).
 
+Disaster recovery plan (targets, gaps, backup-and-restore design, failover runbook, phased work and cost): [`docs/OMS-Disaster-Recovery-Plan.pdf`](docs/OMS-Disaster-Recovery-Plan.pdf) (source `docs/src/disaster-recovery.body.html`, figures from `docs/src/gen_drdoc.py`).
+
+Warm standby monthly cost (extra over today for the same workload, with options): [`docs/OMS-Warm-Standby-Monthly-Cost.pdf`](docs/OMS-Warm-Standby-Monthly-Cost.pdf) (source `docs/src/warm-standby-cost.html`, numbers from `docs/src/gen_warmcost.py`).
+
+Infrastructure cost roadmap (how to cut the cost of the DR plan, step by step): [`docs/OMS-Infrastructure-Cost-Roadmap.pdf`](docs/OMS-Infrastructure-Cost-Roadmap.pdf) (source `docs/src/cost-roadmap.html`, numbers from `docs/src/gen_roadmap.py`).
+
 - **Code and portals**: *Actions → Deploy to AWS → Run workflow* with `release` set to an earlier release id. This skips the build and the DB step. Releases are kept for 180 days; images for the last 30 releases.
 - **Releases from before the database split** (single `AlphaOms` database, no tenants) can no longer be rolled back to: the old `AlphaOms` and `OmsDb` databases and the stack's legacy settings were removed on 2026-11-28 (the snapshot `omsonaws-cleanup-202611281303` was taken first). Rolling back to any release since the split still works.
 - **Database**: schema changes are forward-only. Write them expand/contract (add first, remove in a later release), so the previous code still works after an app rollback. To truly undo a change, restore the `omsonaws-predeploy-*` snapshot to a new instance and point the stack at it.
@@ -305,8 +311,9 @@ They are scheduled by EventBridge Scheduler: deposits and withdrawals every 30 m
 
 ### Alarms and database durability
 - **Alarms (20), all notifying the SNS topic `omsonaws-alerts`:** each of the 11 Lambdas (3+ errors in 5 minutes), each of the 5 dead-letter queues (any message), the API (5+ 5xx responses in 5 minutes), and the database (free memory under 40 MB for 15 minutes, CPU above 85% for 15 minutes, free storage under 4 GB). The alarms cost about $0.10 each per month.
-- **Who gets the emails:** set the repository variable `ALARM_EMAIL` and redeploy; the address must click the confirmation link AWS sends. With it empty the alarms still exist (visible in CloudWatch) but nobody is emailed.
+- **Who gets the emails:** set the repository variable `ALARM_EMAIL` and redeploy; the address must click the confirmation link AWS sends. The release script now refuses to deploy while `ALARM_EMAIL` is empty (the alarms would notify nobody); set the repository variable `ALLOW_NO_ALARM_EMAIL=true` only for a throwaway environment.
 - **Database durability:** 7 days of automated backups (point-in-time restore), deletion protection on, a final snapshot if the stack is ever deleted, and a manual snapshot before every deploy. To delete the stack on purpose, switch deletion protection off first.
+- **Housekeeping (retention):** each service deletes outbox rows that were sent and inbox rows (`ProcessedMessages`) older than 30 days (`Retention:MessageDays`, never below 15, the SQS dead-letter retention is 14 days). Orders also deletes finished sagas (Completed, Rejected, Cancelled, Compensated) and their step logs after 90 days (`Retention:SagaDays`, never below 30); sagas that need attention are kept. It runs on the outbox sweep, at most once an hour per process, in small batches (`api/Oms.Core/Messaging/Retention.cs`, `OrderSagaRetentionTask` in `OrderSaga.cs`). This keeps the databases at roughly 4 to 5 GB a year at 10,000 orders a day instead of about 13 GB.
 - **Not covered:** RDS Multi-AZ. SQL Server Express does not support it; automatic failover needs Standard edition (roughly double the cost), which is a production decision.
 
 ### Monitoring events

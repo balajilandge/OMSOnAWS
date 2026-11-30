@@ -56,7 +56,7 @@
 <table>
   <tr><th style="width:30%">Point</th><th>Consequence</th></tr>
   <tr><td>The enforced limits are test values</td><td>3 writes and 10 reads per user per minute is tight for real use. Raise them to the planned values (10, 120, 100, 100) when testing is done, by setting the repository variables.</td></tr>
-  <tr><td>The WAF rule only counts</td><td>It protects nothing yet. Review the sampled requests, then set <code>WafMode</code> to Block.</td></tr>
+  <tr><td>WAF mode</td><td>Block is now the default, so matching requests get a 403. Watch the sampled requests after each deploy; set <code>WafMode</code> to Count to investigate a false positive.</td></tr>
   <tr><td>Limits are per tenant and per user, not per product</td><td>A tenant limit of 100/min is shared by all its users together; a busy tenant can limit itself.</td></tr>
   <tr><td>API Gateway's throttle is a coarse outer guard</td><td>It is not per caller; the per-caller protection is the application limiter and the WAF.</td></tr>
   <tr><td>Rollout order for any new limit</td><td>Log first, read the log lines, then Enforce. For the WAF: Count first, then Block.</td></tr>
