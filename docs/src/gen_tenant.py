@@ -51,7 +51,52 @@ BODY = '''<div class="cover">
   <tr><td>6</td><td><b>Optional: local development</b></td><td>Add the tenant to <code>web/public/config.json</code> so <code>?tenant=GCC</code> works on a laptop. Not used on AWS.</td></tr>
 </table>
 
-<h2>4. Checks after the release</h2>
+<h2 class="pb">4. Worked example: adding "Gulf Capital" (GCC)</h2>
+<p><b>1. Add the entry</b> to the end of the array in <code>api/Oms.Core/Tenancy/tenants.json</code> (a comma after the previous tenant's closing brace):</p>
+<pre>{
+  "code": "GCC",
+  "name": "Gulf Capital",
+  "accent": "#7c3aed",
+  "smsSenderId": "GulfCap",
+  "mfaRequired": true,
+  "adminEmail": "admin@gcc.local",
+  "adminPhone": "+966500000301",
+  "funds": [
+    { "code": "GCEQ", "name": "Gulf Equity Fund", "category": "Equity", "nav": 10.0000, "minInvestment": 1000 },
+    { "code": "GCMU", "name": "Gulf Murabaha Fund", "category": "Money Market", "nav": 10.0000, "minInvestment": 500 }
+  ]
+}</pre>
+<p><b>2. Regenerate and check</b> (from the repository root, PowerShell):</p>
+<pre>python infra/gen_stack.py infra/oms-stack.yml
+git diff --stat infra/oms-stack.yml
+git diff infra/oms-stack.yml | Select-String '^-[^-]'    # expect no output: nothing removed or changed</pre>
+<p><b>3. Commit and push</b> both files to <code>main</code>:</p>
+<pre>git add api/Oms.Core/Tenancy/tenants.json infra/oms-stack.yml
+git commit -m "Add tenant GCC (Gulf Capital)"
+git push origin main</pre>
+<p><b>4. After the workflow finishes</b>, the run summary lists these (the host names are CloudFront names):</p>
+<table>
+  <tr><th style="width:34%">Item</th><th>Where</th></tr>
+  <tr><td>Onboarding, customer and back-office URLs for GCC</td><td>Run summary table, one row per tenant</td></tr>
+  <tr><td>Admin login <code>admin@gcc.local</code></td><td>Run summary; password in Secrets Manager <code>omsonaws/backoffice-admin-gcc</code></td></tr>
+  <tr><td>Read the password</td><td><code>aws secretsmanager get-secret-value --secret-id omsonaws/backoffice-admin-gcc --query SecretString --output text</code></td></tr>
+</table>
+<p>Fund codes must be unique within the tenant. The smoke test also fails if one tenant's fund code appears for another, so do not reuse a fund code across tenants.</p>
+
+<h3>If something goes wrong</h3>
+<table>
+  <tr><th style="width:38%">Symptom</th><th>Cause and fix</th></tr>
+  <tr><td>Workflow fails: "infra/oms-stack.yml is out of date"</td><td>You changed <code>tenants.json</code> without regenerating. Run step 2 and push again.</td></tr>
+  <tr><td>Services fail at start-up: "tenant code ... must be 2 to 8 upper-case letters or digits" or "duplicate tenant code"</td><td>Fix the code in <code>tenants.json</code>. This is caught on the first start, so check the db-deploy log in the workflow.</td></tr>
+  <tr><td>JSON error when building</td><td>A missing comma or bracket in <code>tenants.json</code>. Validate it in the editor before committing.</td></tr>
+  <tr><td>Admin cannot sign in ("no mobile number")</td><td><code>adminPhone</code> is empty or not in international format. Fix it and release again; db-deploy gives an existing admin the number when it has none.</td></tr>
+  <tr><td>New portal shows no name or colour</td><td>The web publish step did not write <code>config.&lt;tenant&gt;.json</code>; check the publish-web step log and run the workflow again.</td></tr>
+  <tr><td>Smoke test: "fund ... missing" for the new tenant</td><td>The db-deploy step did not finish or the fund list is empty in the file. Check the db-deploy log lines "Reference data GCC".</td></tr>
+  <tr><td>ALC or ARC resources show as replaced in the stack events</td><td>Stop and roll back. Their names must not change; the generator keeps them, so this means <code>gen_stack.py</code> was edited.</td></tr>
+  <tr><td>Stack update fails on CloudFront</td><td>Account limits or a name clash. Read the first failed event in the workflow log; the stack rolls back by itself and the other tenants are unaffected.</td></tr>
+</table>
+
+<h2>5. Checks after the release</h2>
 <table>
   <tr><th style="width:42%">Check</th><th>Expected</th></tr>
   <tr><td>Smoke test in the workflow</td><td>Passes for every tenant: portals, config, health, and each tenant sees exactly its own funds (the codes listed in <code>tenants.json</code>) and none of the others'.</td></tr>
@@ -62,7 +107,7 @@ BODY = '''<div class="cover">
   <tr><td>Alarms</td><td>None firing.</td></tr>
 </table>
 
-<h2 class="pb">5. What changed to make this configuration only</h2>
+<h2 class="pb">6. What changed to make this configuration only</h2>
 <table>
   <tr><th style="width:30%">Place</th><th>Before</th><th>Now</th></tr>
   <tr><td><code>Tenancy.cs</code></td><td>Tenant list written in C#.</td><td>Loads <code>tenants.json</code> (embedded resource).</td></tr>
@@ -74,7 +119,7 @@ BODY = '''<div class="cover">
   <tr><td>Deploy workflow</td><td>No check.</td><td>Fails if <code>oms-stack.yml</code> is out of date with <code>tenants.json</code>.</td></tr>
 </table>
 
-<h2>6. Limits and risks</h2>
+<h2>7. Limits and risks</h2>
 <table>
   <tr><th style="width:30%">Item</th><th>Detail</th></tr>
   <tr><td>Every service is redeployed</td><td>The list is built into each package, so a new tenant is a full release, not only the new resources. Existing tenants see no change.</td></tr>
@@ -94,6 +139,6 @@ BODY = '''<div class="cover">
 
 head = open(os.path.join(HERE, 'aws-services.html'), encoding='utf-8').read().split('</style>')[0].replace('AWS Services used and reasons', 'Adding a new tenant')
 NL = chr(10)
-extra = ('  td, th { vertical-align: top; }' + NL + '  td code { word-break: break-word; }' + NL)
+extra = ('  pre { background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; padding: 8px 10px; font-size: 8.5pt; white-space: pre-wrap; word-break: break-word; }' + NL + '  td, th { vertical-align: top; }' + NL + '  td code { word-break: break-word; }' + NL)
 open(os.path.join(HERE, 'tenant-onboarding.html'), 'w', encoding='utf-8').write(head + extra + '</style>' + NL + '</head>' + NL + '<body>' + NL + BODY + NL + '</body></html>' + NL)
 print('ok')
