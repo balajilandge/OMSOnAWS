@@ -1,6 +1,8 @@
 # Generates infra/oms-stack.yml. CloudFormation has no YAML anchors, and the per-service / per-tenant blocks repeat,
 # so edit this file (e.g. to add a service or a tenant) and regenerate:
 #   python infra/gen_stack.py infra/oms-stack.yml
+import json
+import os
 import sys
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "infra/oms-stack.yml"
@@ -8,7 +10,12 @@ SERVICES = [("auth", "Auth", "Auth service"), ("kyc", "Kyc", "KYC service"), ("c
             ("orders", "Orders", "Fund Order Management service")]
 # Services with an SQS queue: the four SQL services plus Notifications (outside the VPC, DynamoDB).
 QUEUE_SERVICES = SERVICES + [("notify", "Notify", "Notifications service")]
-TENANTS = [("alc", "Alc", "ALC", "Alpha Capital"), ("arc", "Arc", "ARC", "Al Rajhi Capital")]
+# The tenants come from api/Oms.Core/Tenancy/tenants.json (the same file the services and release.sh read).
+# Tuple: (lower-case code, Capitalised code used in resource names and outputs, CODE, name).
+_TENANT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "api", "Oms.Core", "Tenancy", "tenants.json")
+TENANT_DATA = json.load(open(_TENANT_FILE, encoding="utf-8"))
+TENANTS = [(d["code"].lower(), d["code"].lower().capitalize(), d["code"], d["name"]) for d in TENANT_DATA]
+ADMIN_EMAIL = {d["code"]: d.get("adminEmail") or f'admin@{d["code"].lower()}.local' for d in TENANT_DATA}
 APPS = [("onboarding", "Onboarding", "onboarding (KYC) portal"), ("customer", "Customer", "customer portal"), ("backoffice", "Backoffice", "back office")]
 DB_HOST = "Server=${Database.Endpoint.Address},${Database.Endpoint.Port}"
 DB_OPTS = "Encrypt=True;TrustServerCertificate=True"
@@ -18,11 +25,16 @@ def dist_logical(t, app):
     # ALC keeps the original distributions (and their domains); the back office one kept its first logical id.
     if t[0] == "alc":
         return "Distribution" if app[0] == "backoffice" else f"{app[1]}Distribution"
-    return f"Arc{app[1]}Distribution"
+    # Every other tenant (ARC and any added later) is named from its own code, e.g. ArcOnboardingDistribution.
+    return f"{t[1]}{app[1]}Distribution"
+
+
+def fn_logical(t):
+    return "SpaRewriteFunction" if t[0] == "alc" else f"SpaRewrite{t[1]}Function"
 
 
 def fn_name_suffix(t):
-    return "" if t[0] == "alc" else "-arc"
+    return "" if t[0] == "alc" else f"-{t[0]}"
 
 
 parts = []
@@ -91,11 +103,11 @@ Parameters:
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
   WafMode:
     Type: String
-    Default: Count
+    Default: Block
     AllowedValues: [Count, Block]
     Description: >-
-      AWS WAF on the six CloudFront distributions. Count = rules only count and record matching requests (first rollout).
-      Block = matching requests are blocked (403).
+      AWS WAF on the six CloudFront distributions. Block = matching requests are blocked (403), the production setting.
+      Count = rules only count and record matching requests (use for a first rollout or to investigate false positives).
   WafSignInRequestsPer60Seconds:
     Type: Number
     Default: 20
@@ -124,10 +136,18 @@ Parameters:
     Type: Number
     Default: 10
     Description: Reads (GET) per minute for one signed-in user. TEST value; planned 120.
+  DbStorageEncrypted:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: >-
+      Encrypt the database storage, backups and snapshots at rest. IMPORTANT: changing this on a stack that already has a database REPLACES the instance
+      (an empty one is created). To encrypt an existing database, copy a snapshot with encryption on and restore it instead; keep this 'false'
+      for that stack until then. New stacks should use 'true'.
   AlarmEmail:
     Type: String
     Default: ''
-    Description: Address that receives alarm notifications (it must confirm the subscription email). Leave empty for no subscriber.
+    Description: Address that receives alarm notifications (it must confirm the subscription email). The release script refuses to deploy without it unless ALLOW_NO_ALARM_EMAIL=true.
 
 Conditions:
   HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, '']]
@@ -179,7 +199,7 @@ for t, T, CODE, tname in TENANTS:
       Name: !Sub ${{AWS::StackName}}/backoffice-admin-{t}
       Description: First {tname} ({CODE}) back-office login, created by the DB deploy task.
       GenerateSecretString:
-        SecretStringTemplate: '{{"email":"admin@{t}.local"}}'
+        SecretStringTemplate: '{{"email":"{ADMIN_EMAIL[CODE]}"}}'
         GenerateStringKey: password
         PasswordLength: 20
         ExcludePunctuation: true
@@ -344,19 +364,18 @@ w("""
         ResourceARN: '*'
         Version: 1
 
-  XRayGroupAlc:
+""")
+
+for t, T, CODE, tname in TENANTS:
+    w(f"""  XRayGroup{T}:
     Type: AWS::XRay::Group
     Properties:
-      GroupName: !Sub ${AWS::StackName}-alc
-      FilterExpression: 'annotation.tenant = "ALC"'
+      GroupName: !Sub ${{AWS::StackName}}-{t}
+      FilterExpression: 'annotation.tenant = "{CODE}"'
 
-  XRayGroupArc:
-    Type: AWS::XRay::Group
-    Properties:
-      GroupName: !Sub ${AWS::StackName}-arc
-      FilterExpression: 'annotation.tenant = "ARC"'
+""")
 
-  # =====================================================================================
+w("""  # =====================================================================================
   # (4) Database: one RDS instance, one database per microservice (created by the DB deploy task)
   # =====================================================================================
   DbSubnetGroup:
@@ -377,6 +396,7 @@ w("""
       StorageType: gp2
       MultiAZ: false                   # SQL Server Express does not support Multi-AZ (needs Standard edition)
       PubliclyAccessible: false
+      StorageEncrypted: !Ref DbStorageEncrypted   # AWS KMS (default key aws/rds); also encrypts backups, snapshots and replicas
       BackupRetentionPeriod: 7         # point-in-time restore for a week
       DeletionProtection: true         # the instance cannot be deleted by accident (turn off first to delete the stack)
       DBSubnetGroupName: !Ref DbSubnetGroup
@@ -820,7 +840,7 @@ w("""
 """)
 
 for t, T, CODE, tname in TENANTS:
-    logical = "SpaRewriteFunction" if t == "alc" else "SpaRewriteArcFunction"
+    logical = fn_logical((t, T))
     w(f"""
   # {CODE}: Angular routes (/orders, /kyc ...) have no file extension -> index.html; /config.json -> config.{t}.json.
   {logical}:
@@ -863,7 +883,7 @@ for app, App, adesc in APPS:
 """ + "\n".join(f"                  - !Sub 'arn:aws:cloudfront::${{AWS::AccountId}}:distribution/${{{d}}}'" for d in dists) + "\n")
     for t in TENANTS:
         tl, T, CODE, tname = t
-        fn = "SpaRewriteFunction" if tl == "alc" else "SpaRewriteArcFunction"
+        fn = fn_logical(t)
         note = "  # Logical ID kept from the first single-portal version so its CloudFront domain is reused.\n" if dist_logical(t, (app, App)) == "Distribution" else ""
         w(f"""{note}  {dist_logical(t, (app, App))}:
     Type: AWS::CloudFront::Distribution

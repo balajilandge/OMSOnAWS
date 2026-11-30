@@ -76,6 +76,14 @@ jobs:
       - name: Resolve account settings
         run: bash infra/scripts/release.sh env >> "$GITHUB_ENV"
 
+      - name: Check the stack template matches the tenant list
+        # infra/oms-stack.yml is generated from api/Oms.Core/Tenancy/tenants.json (and infra/gen_stack.py). Fail early if someone
+        # changed one without regenerating (python3 infra/gen_stack.py infra/oms-stack.yml).
+        run: |
+          python3 infra/gen_stack.py /tmp/oms-stack.generated.yml
+          diff <(tr -d '\r' < infra/oms-stack.yml) <(tr -d '\r' < /tmp/oms-stack.generated.yml) \
+            || { echo "::error::infra/oms-stack.yml is out of date. Run: python infra/gen_stack.py infra/oms-stack.yml"; exit 1; }
+
       - name: Build Lambda packages
         run: |
           mkdir -p out/lambda

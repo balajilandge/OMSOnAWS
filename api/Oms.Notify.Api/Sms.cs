@@ -68,7 +68,7 @@ public sealed class HttpSmsGateway(HttpClient http, IOptions<SmsOptions> options
 /// <summary>Sender IDs and message texts per tenant (English now; Arabic templates can be added per tenant).</summary>
 public static class SmsText
 {
-    public static string SenderId(string tenant) => tenant switch { "ALC" => "AlphaCap", "ARC" => "AlRajhiCap", _ => "OMS" };
+    public static string SenderId(string tenant) => Tenants.Find(tenant)?.SmsSenderId ?? "OMS";
 
     public static string Otp(string tenant, string code, string purpose, int minutes) =>
         $"{Tenants.Find(tenant)?.Name}: {code} is your {(purpose == "PhoneVerification" ? "verification" : "sign-in")} code. It expires in {minutes} minutes. Never share it.";

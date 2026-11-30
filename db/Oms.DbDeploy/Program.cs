@@ -76,8 +76,9 @@ foreach (var tenant in Tenants.All)
     await using var orders = new OrdersDbContext(Deploy.Options<OrdersDbContext>(config, "Orders"), context);
     var added = new[]
     {
-        await AuthReferenceData.SeedAdminAsync(auth, tenant.Code, config[$"Seed:{tenant.Code}:AdminEmail"], config[$"Seed:{tenant.Code}:AdminPassword"],
-            config[$"Seed:{tenant.Code}:AdminPhone"]),
+        // Password from Secrets Manager (Seed:<CODE>:AdminPassword); email and phone from the secret / config if set, else from tenants.json.
+        await AuthReferenceData.SeedAdminAsync(auth, tenant.Code, config[$"Seed:{tenant.Code}:AdminEmail"] ?? tenant.AdminEmail, config[$"Seed:{tenant.Code}:AdminPassword"] ?? config["Seed:DefaultAdminPassword"],
+            config[$"Seed:{tenant.Code}:AdminPhone"] ?? tenant.AdminPhone),
         await OrdersReferenceData.SeedFundsAsync(orders, tenant.Code),
     }.Where(x => x is not null).ToList();
     Console.WriteLine($"Reference data {tenant.Code} ({tenant.Name}): {(added.Count == 0 ? "already present" : "added " + string.Join("; ", added))}");

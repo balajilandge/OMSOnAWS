@@ -124,10 +124,29 @@ cmd_run_task() {
   log "$name finished OK"
 }
 
-TENANTS=(alc arc)
+# The tenants come from api/Oms.Core/Tenancy/tenants.json, the same file the services and infra/gen_stack.py read.
+# To add a tenant, edit that file and regenerate the stack (see docs: Adding a new tenant); nothing here changes.
+TENANT_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/api/Oms.Core/Tenancy/tenants.json"
+command -v cygpath >/dev/null 2>&1 && TENANT_FILE=$(cygpath -w "$TENANT_FILE")   # Git Bash on Windows: native Python needs a Windows path
+PY=$(command -v python3 || command -v python)
+# tjson <tenant-code> <field>: a field of one tenant ("funds" prints the fund codes, one per line). With no tenant, lists all codes lower-case.
+tjson() {
+  "$PY" - "$TENANT_FILE" "${1:-}" "${2:-}" <<'PYEOF'
+import json, sys
+sys.stdout.reconfigure(newline="\n")
+path, code, field = sys.argv[1:4]
+data = json.load(open(path, encoding="utf-8"))
+if not code:
+    print(chr(10).join(t["code"].lower() for t in data)); sys.exit()
+t = next(x for x in data if x["code"].lower() == code.lower())
+v = t.get(field)
+print(chr(10).join(f["code"] for f in v) if field == "funds" else ("" if v is None else v))
+PYEOF
+}
+mapfile -t TENANTS < <(tjson)
 tenant_code() { tr '[:lower:]' '[:upper:]' <<< "$1"; }
-tenant_name() { case $1 in alc) echo "Alpha Capital";; arc) echo "Al Rajhi Capital";; esac; }
-tenant_accent() { case $1 in alc) echo "#2563eb";; arc) echo "#0d9488";; esac; }
+tenant_name() { tjson "$1" name; }
+tenant_accent() { tjson "$1" accent; }
 cap() { echo "$(tr '[:lower:]' '[:upper:]' <<< "${1:0:1}")${1:1}"; }
 
 # publish_web <release>: copies the release's three portal builds to their buckets (shared by the tenants) and writes
@@ -192,11 +211,18 @@ cmd_smoke() {
       done
       local funds; funds=$(curl -fsS "$base/api/orders/funds" || true)
       grep -q '"code"' <<< "$funds" || { echo "$code orders: funds query failed (database?)"; ok=0; }
-      # Multi-tenant releases: each tenant sees only its own funds (ALC funds start AL, ARC funds start AR).
+      # Multi-tenant releases: each tenant sees only its own funds (the fund codes listed for it in tenants.json, none of the others').
       if [ $multitenant = 1 ]; then
-        local prefix=${code:0:2} other; other=$([ "$code" = ALC ] && echo AR || echo AL)
-        grep -q "\"code\":\"$prefix" <<< "$funds" || { echo "$code orders: no $code funds returned"; ok=0; }
-        if grep -q "\"code\":\"$other" <<< "$funds"; then echo "$code orders: another tenant's funds returned!"; ok=0; fi
+        local fc
+        while read -r fc; do
+          [ -n "$fc" ] && { grep -q "\"code\":\"$fc\"" <<< "$funds" || { echo "$code orders: fund $fc missing"; ok=0; }; }
+        done < <(tjson "$t" funds)
+        for o in "${TENANTS[@]}"; do
+          [ "$o" = "$t" ] && continue
+          while read -r fc; do
+            [ -n "$fc" ] && grep -q "\"code\":\"$fc\"" <<< "$funds" && { echo "$code orders: another tenant's fund $fc returned!"; ok=0; }
+          done < <(tjson "$o" funds)
+        done
       fi
     done
     if [ $ok = 1 ]; then log "Smoke test passed for $release (tenants: ${TENANTS[*]})"; return 0; fi
@@ -223,7 +249,11 @@ cmd_summary() {
       echo "| $(tenant_code "$t") $(tenant_name "$t") | $(output "${T}OnboardingUrl") | $(output "${T}CustomerUrl") | $(output "${T}BackofficeUrl") |"
     done
     echo
-    echo "Back-office logins: \`admin@alc.local\` / \`admin@arc.local\`, passwords in Secrets Manager \`$(output AlcAdminSecretName)\` / \`$(output ArcAdminSecretName)\`."
+    echo "Back-office logins (passwords in Secrets Manager):"
+    echo
+    for t in "${TENANTS[@]}"; do
+      echo "- $(tenant_code "$t"): \`$(tjson "$t" adminEmail)\`, secret \`$(output "$(cap "$t")AdminSecretName")\`"
+    done
   } >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
 }
 

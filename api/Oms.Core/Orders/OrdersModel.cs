@@ -154,29 +154,11 @@ public static class Trading
 
 public static class OrdersReferenceData
 {
-    private static readonly Dictionary<string, Fund[]> FundsByTenant = new()
-    {
-        ["ALC"] =
-        [
-            new() { Code = "ALSEQ", Name = "Alpha Saudi Equity Fund", Category = "Equity", Nav = 12.4500m, MinInvestment = 1000 },
-            new() { Code = "ALMUR", Name = "Alpha SAR Murabaha Fund", Category = "Money Market", Nav = 10.0820m, MinInvestment = 500 },
-            new() { Code = "ALGCC", Name = "Alpha GCC Income Fund", Category = "Fixed Income", Nav = 9.8710m, MinInvestment = 1000 },
-            new() { Code = "ALSUK", Name = "Alpha Global Sukuk Fund", Category = "Sukuk", Nav = 11.2030m, MinInvestment = 2000 },
-            new() { Code = "ALBAL", Name = "Alpha Balanced Growth Fund", Category = "Multi-Asset", Nav = 15.6600m, MinInvestment = 1000 },
-        ],
-        ["ARC"] =
-        [
-            new() { Code = "ARSEQ", Name = "ARC Saudi Equity Fund", Category = "Equity", Nav = 18.2300m, MinInvestment = 1000 },
-            new() { Code = "ARMUR", Name = "ARC SAR Murabaha Fund", Category = "Money Market", Nav = 10.4410m, MinInvestment = 500 },
-            new() { Code = "ARSUK", Name = "ARC Sukuk Income Fund", Category = "Sukuk", Nav = 10.9120m, MinInvestment = 1000 },
-            new() { Code = "ARGRW", Name = "ARC GCC Growth Fund", Category = "Equity", Nav = 14.0750m, MinInvestment = 2000 },
-        ],
-    };
-
-    /// <summary>Adds the tenant's starting fund list if missing. The tenant context must be set to <paramref name="tenant"/>.</summary>
+    /// <summary>Adds the tenant's starting fund list (from tenants.json) if missing. The tenant context must be set to <paramref name="tenant"/>.</summary>
     public static async Task<string?> SeedFundsAsync(OrdersDbContext db, string tenant)
     {
-        if (!FundsByTenant.TryGetValue(tenant, out var funds)) return null;
+        var funds = Tenants.Find(tenant)?.Funds;
+        if (funds is null || funds.Length == 0) return null;
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var existing = await db.Funds.Select(f => f.Code).ToListAsync();
         var added = funds.Where(f => !existing.Contains(f.Code)).ToList();

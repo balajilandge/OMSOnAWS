@@ -1,0 +1,33 @@
+[
+  {
+    "code": "ALC",
+    "name": "Alpha Capital",
+    "accent": "#2563eb",
+    "smsSenderId": "AlphaCap",
+    "mfaRequired": true,
+    "adminEmail": "admin@alc.local",
+    "adminPhone": "+966500000101",
+    "funds": [
+      { "code": "ALSEQ", "name": "Alpha Saudi Equity Fund", "category": "Equity", "nav": 12.4500, "minInvestment": 1000 },
+      { "code": "ALMUR", "name": "Alpha SAR Murabaha Fund", "category": "Money Market", "nav": 10.0820, "minInvestment": 500 },
+      { "code": "ALGCC", "name": "Alpha GCC Income Fund", "category": "Fixed Income", "nav": 9.8710, "minInvestment": 1000 },
+      { "code": "ALSUK", "name": "Alpha Global Sukuk Fund", "category": "Sukuk", "nav": 11.2030, "minInvestment": 2000 },
+      { "code": "ALBAL", "name": "Alpha Balanced Growth Fund", "category": "Multi-Asset", "nav": 15.6600, "minInvestment": 1000 }
+    ]
+  },
+  {
+    "code": "ARC",
+    "name": "Al Rajhi Capital",
+    "accent": "#0d9488",
+    "smsSenderId": "AlRajhiCap",
+    "mfaRequired": true,
+    "adminEmail": "admin@arc.local",
+    "adminPhone": "+966500000201",
+    "funds": [
+      { "code": "ARSEQ", "name": "ARC Saudi Equity Fund", "category": "Equity", "nav": 18.2300, "minInvestment": 1000 },
+      { "code": "ARMUR", "name": "ARC SAR Murabaha Fund", "category": "Money Market", "nav": 10.4410, "minInvestment": 500 },
+      { "code": "ARSUK", "name": "ARC Sukuk Income Fund", "category": "Sukuk", "nav": 10.9120, "minInvestment": 1000 },
+      { "code": "ARGRW", "name": "ARC GCC Growth Fund", "category": "Equity", "nav": 14.0750, "minInvestment": 2000 }
+    ]
+  }
+]
