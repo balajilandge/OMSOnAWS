@@ -61,11 +61,11 @@ Parameters:
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
   WafMode:
     Type: String
-    Default: Count
+    Default: Block
     AllowedValues: [Count, Block]
     Description: >-
-      AWS WAF on the six CloudFront distributions. Count = rules only count and record matching requests (first rollout).
-      Block = matching requests are blocked (403).
+      AWS WAF on the six CloudFront distributions. Block = matching requests are blocked (403), the production setting.
+      Count = rules only count and record matching requests (use for a first rollout or to investigate false positives).
   WafSignInRequestsPer60Seconds:
     Type: Number
     Default: 20
@@ -97,7 +97,7 @@ Parameters:
   AlarmEmail:
     Type: String
     Default: ''
-    Description: Address that receives alarm notifications (it must confirm the subscription email). Leave empty for no subscriber.
+    Description: Address that receives alarm notifications (it must confirm the subscription email). The release script refuses to deploy without it unless ALLOW_NO_ALARM_EMAIL=true.
 
 Conditions:
   HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, '']]

@@ -62,6 +62,11 @@ cmd_deploy_stack() {
   # One-time cleanup: the single-portal version used this bucket; empty it so CloudFormation can delete it.
   aws s3 rm "s3://$STACK_NAME-web-$ACCOUNT_ID" --recursive --quiet 2>/dev/null || true
 
+  if [ -z "${ALARM_EMAIL:-}" ] && [ "${ALLOW_NO_ALARM_EMAIL:-}" != "true" ]; then
+    log "ALARM_EMAIL is not set: the 20 alarms would notify nobody. Set the repository variable ALARM_EMAIL (or ALLOW_NO_ALARM_EMAIL=true for a throwaway environment)."
+    return 1
+  fi
+
   log "Deploying stack: app release $release, DB release $db_release"
   if ! aws cloudformation deploy \
       --stack-name "$STACK_NAME" \

@@ -144,10 +144,11 @@ jobs:
       RATE_LIMIT_TENANT: ${{ vars.RATE_LIMIT_TENANT }}
       RATE_LIMIT_USER_WRITES: ${{ vars.RATE_LIMIT_USER_WRITES }}
       RATE_LIMIT_USER_READS: ${{ vars.RATE_LIMIT_USER_READS }}
-      WAF_MODE: ${{ vars.WAF_MODE }}                      # Count (default) or Block
+      WAF_MODE: ${{ vars.WAF_MODE }}                      # Block (default) or Count
       WAF_SIGNIN_PER_MINUTE: ${{ vars.WAF_SIGNIN_PER_MINUTE }}
       BASTION_STATE: ${{ vars.BASTION_STATE }}            # Enabled (default) or Disabled
-      ALARM_EMAIL: ${{ vars.ALARM_EMAIL }}                # who receives alarm emails (optional)
+      ALARM_EMAIL: ${{ vars.ALARM_EMAIL }}                # who receives alarm emails (required; the deploy stops without it)
+      ALLOW_NO_ALARM_EMAIL: ${{ vars.ALLOW_NO_ALARM_EMAIL }}   # set to true only for a throwaway environment
     steps:
       - uses: actions/checkout@v5
 

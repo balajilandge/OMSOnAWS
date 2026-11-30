@@ -255,6 +255,7 @@ public static class MessagingServiceCollectionExtensions
         services.AddSingleton<EventConsumer<TContext>>();
         services.AddSingleton<IEventProcessor>(sp => sp.GetRequiredService<EventConsumer<TContext>>());
         services.AddSingleton<IPeriodicTask, OutboxDispatchTask<TContext>>();
+        services.AddSingleton<IPeriodicTask, MessageRetentionTask<TContext>>();
         return services;
     }
 

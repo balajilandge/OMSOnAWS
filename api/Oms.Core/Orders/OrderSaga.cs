@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Oms.Core.Domain;
@@ -339,5 +340,37 @@ public class OrderSagaTimeoutTask(IServiceProvider services, ILogger<OrderSagaTi
                 log.LogWarning("{Count} overdue order saga(s) handled for {Tenant}", count, tenant.Code);
             }
         }
+    }
+}
+
+/// <summary>
+/// Removes finished sagas (and, through the database cascade, their step logs) older than Retention:SagaDays (default 90).
+/// Sagas that NeedAttention are never removed. Runs at most once an hour per process, in small batches.
+/// </summary>
+public sealed class OrderSagaRetentionTask(IServiceProvider services, IConfiguration config, ILogger<OrderSagaRetentionTask> log) : IPeriodicTask
+{
+    private static DateTime lastRun = DateTime.MinValue;
+
+    public async Task RunAsync(CancellationToken ct)
+    {
+        if (DateTime.UtcNow - lastRun < TimeSpan.FromHours(1)) return;
+        lastRun = DateTime.UtcNow;
+
+        var days = Math.Max(config.GetValue("Retention:SagaDays", 90), 30);
+        var cutoff = DateTime.UtcNow.AddDays(-days);
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
+        var removed = 0;
+        for (var i = 0; i < 10; i++)
+        {
+            var ids = await db.OrderSagas.IgnoreQueryFilters()
+                .Where(s => (s.State == OrderSagaState.Completed || s.State == OrderSagaState.Rejected || s.State == OrderSagaState.Cancelled
+                             || s.State == OrderSagaState.Compensated) && (s.CompletedAt ?? s.UpdatedAt) < cutoff)
+                .Select(s => s.Id).Take(500).ToListAsync(ct);
+            if (ids.Count == 0) break;
+            removed += await db.OrderSagas.IgnoreQueryFilters().Where(s => ids.Contains(s.Id)).ExecuteDeleteAsync(ct);
+            if (ids.Count < 500) break;
+        }
+        if (removed > 0) log.LogInformation("Retention: removed {Count} finished order saga(s) older than {Days} days", removed, days);
     }
 }
