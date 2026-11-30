@@ -94,6 +94,14 @@ Parameters:
     Type: Number
     Default: 10
     Description: Reads (GET) per minute for one signed-in user. TEST value; planned 120.
+  DbStorageEncrypted:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: >-
+      Encrypt the database storage, backups and snapshots at rest. IMPORTANT: changing this on a stack that already has a database REPLACES the instance
+      (an empty one is created). To encrypt an existing database, copy a snapshot with encryption on and restore it instead; keep this 'false'
+      for that stack until then. New stacks should use 'true'.
   AlarmEmail:
     Type: String
     Default: ''
@@ -377,6 +385,7 @@ Resources:
       StorageType: gp2
       MultiAZ: false                   # SQL Server Express does not support Multi-AZ (needs Standard edition)
       PubliclyAccessible: false
+      StorageEncrypted: !Ref DbStorageEncrypted   # AWS KMS (default key aws/rds); also encrypts backups, snapshots and replicas
       BackupRetentionPeriod: 7         # point-in-time restore for a week
       DeletionProtection: true         # the instance cannot be deleted by accident (turn off first to delete the stack)
       DBSubnetGroupName: !Ref DbSubnetGroup

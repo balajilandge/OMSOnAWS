@@ -82,7 +82,7 @@
   <tr><td class="svc">VPC endpoints (PrivateLink)</td><td>3 interface endpoints (SQS, X-Ray, DynamoDB)</td><td>Lets the Lambdas in the VPC send messages to SQS, traces to X-Ray and rate-limit counters to DynamoDB</td><td>Replaces a NAT gateway: about $7 a month each, against about $32 a month for a NAT gateway.</td></tr>
   <tr><td class="svc">Secrets Manager</td><td>9 secrets</td><td>Database master login, 4 service-login passwords, the token signing key, 2 tenant admin logins, and the SMS gateway credentials (placeholder)</td><td>Passwords are generated and stored in AWS, never in GitHub or templates, and read by Lambdas and ECS at runtime.</td></tr>
   <tr><td class="svc">IAM</td><td>6 roles in the stack, plus the CloudFormation role and the GitHub deploy role; 1 OIDC provider</td><td>Least-privilege roles for the Lambdas, jobs, scheduler and Notifications; GitHub's trust to deploy</td><td>Each component gets only what it needs. The OIDC trust lets GitHub Actions deploy with short-lived credentials, with no stored AWS keys.</td></tr>
-  <tr><td class="svc">KMS <span class="small">(AWS-managed keys)</span></td><td>Implicit; no customer-managed keys</td><td>Encryption at rest for Secrets Manager, DynamoDB and, through SQS-managed encryption, the queues</td><td>The default keys protect the data at no cost and with no key management. A customer-managed key is a later option for a regulated client.</td></tr>
+  <tr><td class="svc">KMS <span class="small">(AWS-managed keys)</span></td><td>Implicit; no customer-managed keys</td><td>Encryption at rest for the RDS database, backups and snapshots (<code>DbStorageEncrypted</code>), Secrets Manager, DynamoDB and, through SQS-managed encryption, the queues</td><td>The default keys protect the data at no cost and with no key management. A customer-managed key is a later option for a regulated client.</td></tr>
 
   <tr class="layer"><td colspan="4">Customer assistant</td></tr>
   <tr><td class="svc">Amazon Bedrock</td><td>Claude through the Converse API (default: simulated) plus 1 guardrail with a published version</td><td>Generates the chatbot's answers and calls the customer's own read-only lookups</td><td>Managed models with no servers or GPUs, pay per token, and access is controlled with IAM. The guardrail denies personal investment advice and masks personal data on every turn.</td></tr>
@@ -120,7 +120,7 @@
   <tr><th style="width:24%">Planned additions</th><th>What and roughly what it costs</th></tr>
   <tr><td class="later">More alarms</td><td>Stuck order sagas and failed batch jobs (these need a custom metric from the app), about $0.10 per alarm per month.</td></tr>
   <tr><td class="later">Route 53 + ACM</td><td>Custom domains per tenant (for example alc.… and arc.…): about $0.50 per hosted zone per month, plus the domain.</td></tr>
-  <tr><td class="later">Customer-managed KMS + RDS encryption</td><td>For a regulated client: about $1 per key per month; the existing database has to be restored from an encrypted snapshot copy.</td></tr>
+  <tr><td class="later">Customer-managed KMS key for RDS</td><td>RDS encryption itself is on (AWS-managed key). A customer-managed key is a later option for a regulated client: about $1 per key per month, and a needed step for cross-region DR key control.</td></tr>
 </table>
 
 <h2>5. Where the money goes (approximate, sample traffic)</h2>

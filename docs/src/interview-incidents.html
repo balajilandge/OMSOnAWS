@@ -126,7 +126,7 @@
   <tr><td>How do you find the cause fast?</td><td>CloudFormation stack events (first failure, not the cancellations), ECS stopped tasks and their exit codes, the task log stream, S3 and ECR contents for what the pipeline did and did not do, and the health endpoint's release id.</td></tr>
   <tr><td>How do you avoid repeating an incident?</td><td>Each one ends with a retry, a check, an alarm, a drill or a doc change; the stories above each name which.</td></tr>
   <tr><td>How do you control cost?</td><td>Small instance sized from evidence, Express edition, and two scripts that take the whole environment down and rebuild it, with a report of what was removed.</td></tr>
-  <tr><td>What would you improve?</td><td>Encrypt RDS, move to Graviton, finish the WAF review, wire the alarm email, add a schema check in CI, and use an Identity Center user instead of root.</td></tr>
+  <tr><td>What would you improve?</td><td>Move to Graviton, finish the WAF review, wire the alarm email, add a schema check in CI, and use an Identity Center user instead of root.</td></tr>
 </table>
 
 <h2>5. Commands worth knowing</h2>
