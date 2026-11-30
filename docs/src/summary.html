@@ -130,7 +130,7 @@
   <tr><td>Sign-in</td><td>Users belong to a tenant; the same email can register separately with each one. The JWT carries a <code>tid</code> claim. A token used on the other tenant's URL gets 403, and the portal signs the user out. Sessions are stored per tenant.</td></tr>
   <tr><td>Data</td><td>Every table except the outbox and inbox has <code>TenantId</code>. A global query filter returns only the current tenant's rows, or nothing when no tenant is set. New rows are stamped automatically, and a write to another tenant's row throws.</td></tr>
   <tr><td>Events and jobs</td><td>Every event carries its tenant, and the consumer sets it before handling. The batch jobs loop over the tenants and record one job run per tenant.</td></tr>
-  <tr><td>Onboarding a client</td><td>Add it to <code>Tenants.All</code>, its distributions and admin secret in <code>infra/gen_stack.py</code>, its funds in <code>OrdersReferenceData</code>, and its code to <code>release.sh</code>.</td></tr>
+  <tr><td>Onboarding a client</td><td>Add it to <code>tenants.json</code> (name, colour, admin, funds), regenerate the stack with <code>infra/gen_stack.py</code> and push. No code change.</td></tr>
 </table>
 
 <h2>4. Databases and integration events</h2>
