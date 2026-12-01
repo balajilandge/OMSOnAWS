@@ -8,7 +8,7 @@
 #      back-office admin logins; there is no customer data)
 #   4. waits until every portal and service answers with the new release, then prints the URLs
 #
-# Usage:  bash infra/ops/build-aws-infra.sh [--dry-run] [--no-wait] [--timeout <minutes>]
+# Usage:  bash infra/ops/build-aws-infra.sh [--dry-run] [--no-wait] [--yes] [--timeout <minutes>]
 # Needs:  the AWS CLI signed in to the OMS account (aws login --region us-east-1) and git push access to the repo.
 # Safe to re-run: every step is skipped when it is already done.
 set -euo pipefail
@@ -18,11 +18,13 @@ REPO="$(cd "$HERE/../.." && pwd)"
 . "$HERE/common.sh"
 
 WAIT=1
+YES=0
 TIMEOUT_MIN=75
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
     --no-wait) WAIT=0 ;;
+    --yes) YES=1 ;;   # do not ask whether the ALARM_EMAIL repository variable is set
     --timeout) TIMEOUT_MIN="${2:?minutes}"; shift ;;
     -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) die "Unknown option: $1" ;;
@@ -33,6 +35,29 @@ done
 # The GitHub OIDC "sub" claim of the repository (it uses the repo's immutable ids). Only used when the role has to be
 # re-created; an existing role is never modified.
 GITHUB_SUB='repo:balajilandge@25320657/OMSOnAWS@1469657320:ref:refs/heads/main'
+
+# The tenants come from api/Oms.Core/Tenancy/tenants.json (same file the services, gen_stack.py and release.sh read).
+# tenant_keys prints each tenant's output-name prefix, e.g. "Alc Arc Gcc".
+tenant_keys() {
+  local f py; f="$(winpath "$REPO/api/Oms.Core/Tenancy/tenants.json")"; py="$(command -v python3 || command -v python)"
+  "$py" -c 'import json,sys; sys.stdout.reconfigure(newline="\n"); print(" ".join(t["code"].lower().capitalize() for t in json.load(open(sys.argv[1],encoding="utf-8"))))' "$f"
+}
+
+# The pipeline refuses to deploy the stack without the ALARM_EMAIL repository variable (the 20 alarms would notify nobody),
+# but only after the build has run, so check first. gh can read the variable; without it the owner is asked.
+check_alarm_email() {
+  log "Pre-check: ALARM_EMAIL repository variable"
+  if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+    if gh variable list 2>/dev/null | cut -f1 | grep -qx -e ALARM_EMAIL -e ALLOW_NO_ALARM_EMAIL; then info "ALARM_EMAIL (or ALLOW_NO_ALARM_EMAIL) is set"; return 0; fi
+    die "The GitHub repository variable ALARM_EMAIL is not set; the pipeline would stop at the deploy step. Set it (Settings > Secrets and variables > Actions > Variables) and run again."
+  fi
+  info "gh is not available, so the variable cannot be read from here."
+  [ "$DRY_RUN" = 1 ] && { info "[dry-run] would ask whether ALARM_EMAIL is set"; return 0; }
+  [ "$YES" = 1 ] && return 0
+  [ -t 0 ] || die "Not an interactive terminal. Set the ALARM_EMAIL repository variable (or ALLOW_NO_ALARM_EMAIL=true for a throwaway environment), then re-run with --yes."
+  local ans; printf '   Is the ALARM_EMAIL repository variable set on GitHub (or ALLOW_NO_ALARM_EMAIL=true)? [y/N] '; read -r ans
+  case "$ans" in y|Y|yes) ;; *) die "Set it first: GitHub repository > Settings > Secrets and variables > Actions > Variables > ALARM_EMAIL." ;; esac
+}
 
 ensure_github_signin() {
   log "1/4  GitHub -> AWS sign-in (kept across tear-downs)"
@@ -115,34 +140,35 @@ wait_until_live() {
 
 # Every tenant portal serves its config, and the auth service behind it reports the new release.
 portals_answer() {
-  local key url health
-  for key in AlcOnboarding AlcCustomer AlcBackoffice ArcOnboarding ArcCustomer ArcBackoffice; do
+  local key url health t
+  for t in $(tenant_keys); do for key in ${t}Onboarding ${t}Customer ${t}Backoffice; do
     url="$(stack_output "$APP_STACK" "${key}Url")"
     [ -n "$url" ] || return 1
     [ "$(curl -s -o /dev/null -w '%{http_code}' "$url/config.json")" = 200 ] || return 1
     health="$(curl -s "$url/api/auth/health" || true)"
     case "$health" in *"\"release\":\"$RELEASE\""*) ;; *) return 1 ;; esac
-  done
+  done; done
 }
 
 print_summary() {
   log "Environment is up"
-  local key
-  for key in AlcOnboarding AlcCustomer AlcBackoffice ArcOnboarding ArcCustomer ArcBackoffice; do
-    printf '   %-16s %s\n' "$key" "$(stack_output "$APP_STACK" "${key}Url")"
-  done
+  local key t
+  for t in $(tenant_keys); do for key in ${t}Onboarding ${t}Customer ${t}Backoffice; do
+    printf '   %-22s %s\n' "$key" "$(stack_output "$APP_STACK" "${key}Url")"
+  done; done
   cat <<EOF
 
-   Back-office logins: admin@alc.local / admin@arc.local. Passwords are in Secrets Manager
-   (omsonaws/backoffice-admin-alc and -arc); they are new after every rebuild.
+   Back-office logins: the adminEmail of each tenant in api/Oms.Core/Tenancy/tenants.json. Passwords are in
+   Secrets Manager ($APP_STACK/backoffice-admin-<tenant code>); they are new after every rebuild.
    Sign-in codes show on screen while SmsTestMode is on, so keep these URLs private.
-   Database: empty apart from master data. Alarm emails need the ALARM_EMAIL repository variable.
+   Database: empty apart from master data. Confirm the alarm-subscription email sent to ALARM_EMAIL.
 EOF
 }
 
 if [ "$DRY_RUN" = 1 ]; then log "Build the OMS environment on AWS (dry run: nothing is changed)"; else log "Build the OMS environment on AWS"; fi
 require_tools
 require_account
+check_alarm_email
 ensure_github_signin
 deploy_bootstrap
 trigger_pipeline
